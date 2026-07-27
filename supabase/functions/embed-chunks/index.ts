@@ -7,13 +7,27 @@ const corsHeaders = {
 };
 
 const HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
-const HF_API = `https://api-inference.huggingface.co/pipeline/feature-extraction/${HF_MODEL}`;
+const HF_API = `https://router.huggingface.co/hf-inference/models/${HF_MODEL}/pipeline/feature-extraction`;
 const BATCH_SIZE = 16;
 const MAX_CHUNK_CHARS = 1200;
 
 interface ChunkRow {
   id: string;
   code: string;
+}
+
+function l2Normalize(vec: number[]): number[] {
+  const norm = Math.sqrt(vec.reduce((a, b) => a + b * b, 0)) || 1;
+  return vec.map((v) => v / norm);
+}
+
+function meanPoolTokens(tokenEmbeddings: number[][]): number[] {
+  const dim = tokenEmbeddings[0].length;
+  const sum = new Array(dim).fill(0);
+  for (const tok of tokenEmbeddings) {
+    for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
+  }
+  return sum.map((s) => s / tokenEmbeddings.length);
 }
 
 async function embedTexts(texts: string[], apiKey: string): Promise<number[][]> {
@@ -30,18 +44,15 @@ async function embedTexts(texts: string[], apiKey: string): Promise<number[][]> 
     throw new Error(`HF embedding failed (${res.status}): ${detail.slice(0, 200)}`);
   }
   const data = await res.json();
-  // HF returns an array of token embeddings (number[][][]) — mean-pool to one vector per input.
-  return (data as number[][][]).map((tokenEmbeddings) => {
-    if (tokenEmbeddings.length === 0) return new Array(384).fill(0);
-    const dim = tokenEmbeddings[0].length;
-    const sum = new Array(dim).fill(0);
-    for (const tok of tokenEmbeddings) {
-      for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
-    }
-    const mean = sum.map((s) => s / tokenEmbeddings.length);
-    // L2 normalize.
-    const norm = Math.sqrt(mean.reduce((a, b) => a + b * b, 0)) || 1;
-    return mean.map((v) => v / norm);
+  // The router API returns one entry per input. Each entry is either already a
+  // flat pooled vector (number[]) or raw per-token embeddings (number[][]) —
+  // detect which shape we got and only mean-pool in the latter case.
+  return (data as unknown[]).map((entry) => {
+    const arr = entry as number[] | number[][];
+    if (!arr || arr.length === 0) return new Array(384).fill(0);
+    const isTokenLevel = Array.isArray(arr[0]);
+    const pooled = isTokenLevel ? meanPoolTokens(arr as number[][]) : (arr as number[]);
+    return l2Normalize(pooled);
   });
 }
 

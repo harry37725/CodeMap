@@ -15,7 +15,7 @@ interface FileRow {
 }
 
 interface ChunkRow {
-  filepath: string;
+  file_id: string;
   name: string | null;
   chunk_type: string;
   start_line: number;
@@ -105,9 +105,9 @@ Deno.serve(async (req: Request) => {
     // Fetch associated chunks for those files.
     const { data: chunks, error: chunksErr } = await supabase
       .from("chunks")
-      .select("filepath, name, chunk_type, start_line, end_line, code")
+      .select("file_id, name, chunk_type, start_line, end_line, code")
       .in("file_id", fileIds)
-      .order("filepath", { ascending: true })
+      .order("file_id", { ascending: true })
       .order("start_line", { ascending: true });
     if (chunksErr) {
       return new Response(JSON.stringify({ error: chunksErr.message }), {
@@ -123,14 +123,14 @@ Deno.serve(async (req: Request) => {
     const MAX_CHUNK_CODE = 800;
     const chunksByFile = new Map<string, ChunkRow[]>();
     for (const c of chunkRows) {
-      const arr = chunksByFile.get(c.filepath) || [];
+      const arr = chunksByFile.get(c.file_id) || [];
       arr.push(c);
-      chunksByFile.set(c.filepath, arr);
+      chunksByFile.set(c.file_id, arr);
     }
 
     const fileSections = fileRows
       .map((f, i) => {
-        const fileChunks = chunksByFile.get(f.filepath) || [];
+        const fileChunks = chunksByFile.get(f.id) || [];
         const chunkTexts = fileChunks
           .slice(0, 3) // up to 3 chunks per file to keep prompt bounded
           .map(

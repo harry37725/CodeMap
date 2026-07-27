@@ -18,6 +18,9 @@ import {
   MessageSquare,
   Table2,
   Sparkles,
+  ShieldCheck,
+  ArrowRight,
+  Zap,
 } from "lucide-react";
 import {
   analyzeRepo,
@@ -147,48 +150,75 @@ function LandingView({
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f10] text-slate-200 flex flex-col">
-      <header className="border-b border-white/5">
+    <div className="min-h-screen bg-[#e8e8ea] text-slate-700 flex flex-col">
+      <header className="border-b border-black/5">
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-teal-400" />
-          <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
-          <span className="ml-auto text-xs text-slate-500 font-mono">architectural importance analyzer</span>
+          <Network className="w-5 h-5 text-emerald-600" />
+          <span className="font-semibold tracking-tight text-slate-800">CodeMap</span>
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col items-center justify-center px-6 py-16">
+      <main className="flex-1 flex flex-col items-center justify-center px-6 py-20">
         <div className="w-full max-w-2xl text-center">
-          <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-white mb-4">
-            Find the files that <span className="text-teal-400">matter most</span>
+          <div className="inline-flex items-center gap-2 bg-white border border-slate-200 rounded-full px-4 py-1.5 text-sm font-medium text-indigo-600 shadow-sm mb-8">
+            <Network className="w-3.5 h-3.5 text-emerald-500" />
+            Understand an unfamiliar repository in minutes
+          </div>
+
+          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight mb-5">
+            <span className="text-violet-700">See how a codebase </span>
+            <span className="text-slate-500">actually fits together.</span>
           </h1>
-          <p className="text-slate-400 mb-10 text-lg">
-            Paste a GitHub repository URL. CodeMap parses every source file, builds a dependency graph, ranks each file by centrality, and lets you chat with the codebase.
+
+          <p className="text-slate-500 mb-10 text-base sm:text-lg max-w-xl mx-auto">
+            Paste any public GitHub repository. CodeMap maps dependencies, surfaces
+            the files that matter most, and gives every new engineer a grounded path into the code.
           </p>
 
           <form onSubmit={submit} className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Github className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
+              <Github className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              {!url && (
+                <div className="absolute left-11 top-1/2 -translate-y-1/2 font-mono text-sm pointer-events-none whitespace-nowrap">
+                  <span className="text-slate-700">https</span>
+                  <span className="text-slate-400">://github.com/</span>
+                  <span className="text-amber-500">owner</span>
+                  <span className="text-slate-400">/repository</span>
+                </div>
+              )}
               <input
                 type="url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo"
                 disabled={loading}
-                className="w-full pl-11 pr-4 py-3.5 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
+                className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-white border border-slate-200 text-slate-800 font-mono text-sm shadow-sm focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 transition"
               />
             </div>
             <button
               type="submit"
               disabled={loading || !url.trim()}
-              className="px-6 py-3.5 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#0b0f10] font-semibold text-sm flex items-center justify-center gap-2 transition"
+              className="px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm flex items-center justify-center gap-2 transition shadow-sm"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              {loading ? "Analyzing..." : "Analyze"}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              {loading ? "Analyzing..." : "Map this repository"}
+              {!loading && <ArrowRight className="w-4 h-4" />}
             </button>
           </form>
 
+          <div className="mt-4 flex items-center justify-center gap-2 text-xs font-medium text-emerald-600">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Public repositories only
+            </span>
+            <span className="text-slate-300">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5" />
+              No installation required
+            </span>
+          </div>
+
           {error && (
-            <div className="mt-4 flex items-center justify-center gap-2 text-rose-400 text-sm">
+            <div className="mt-4 flex items-center justify-center gap-2 text-rose-500 text-sm">
               <AlertCircle className="w-4 h-4" />
               <span className="font-mono">{error}</span>
             </div>
@@ -197,7 +227,7 @@ function LandingView({
 
         {history.length > 0 && (
           <div className="w-full max-w-2xl mt-16">
-            <div className="flex items-center gap-2 text-slate-400 text-sm mb-3">
+            <div className="flex items-center gap-2 text-slate-500 text-sm mb-3">
               <Clock className="w-4 h-4" />
               <span>Previously analyzed</span>
             </div>
@@ -206,10 +236,10 @@ function LandingView({
                 <button
                   key={repo.id}
                   onClick={() => onOpen(repo.id)}
-                  className="w-full flex items-center gap-3 px-4 py-3 rounded-lg bg-[#12181a] border border-white/5 hover:border-teal-500/40 hover:bg-[#161e20] transition text-left group"
+                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition text-left group shadow-sm"
                 >
-                  <FileCode2 className="w-4 h-4 text-slate-500 group-hover:text-teal-400 transition shrink-0" />
-                  <span className="font-mono text-sm text-slate-200 truncate flex-1">{shortUrl(repo.github_url)}</span>
+                  <FileCode2 className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 transition shrink-0" />
+                  <span className="font-mono text-sm text-slate-700 truncate flex-1">{shortUrl(repo.github_url)}</span>
                   <StatusBadge status={repo.status} />
                 </button>
               ))}
@@ -218,7 +248,7 @@ function LandingView({
         )}
       </main>
 
-      <footer className="border-t border-white/5 py-5 text-center text-xs text-slate-600 font-mono">
+      <footer className="border-t border-black/5 py-5 text-center text-xs text-slate-400">
         CodeMap · dependency-graph centrality ranking + RAG
       </footer>
     </div>

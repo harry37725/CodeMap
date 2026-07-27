@@ -6,8 +6,6 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-const SUPPORTED_EXTENSIONS = [".js", ".ts", ".jsx", ".tsx", ".py"];
-
 interface FileRow {
   id: string;
   repo_id: string;
@@ -15,74 +13,137 @@ interface FileRow {
   imports: string[];
 }
 
-/**
- * Resolve a raw import string to an actual filepath within the repo's file set.
- * Returns null for external package imports or unresolvable paths.
- */
-function resolveImport(rawImport: string, importerPath: string, fileSet: Set<string>, extDirs: Map<string, boolean>): string | null {
-  const imp = rawImport.trim();
+// Extension families for resolution. We try each when resolving a base path.
+const JS_EXTS = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".astro"];
+const PY_EXTS = [".py", "/__init__.py"];
+const C_EXTS = [".h", ".c", ".cc", ".cpp", ".cxx", ".hpp", ".hxx"];
+const GO_EXTS = [".go"];
+const RUST_EXTS = [".rs"];
+const JVM_EXTS = [".java", ".kt", ".kts", ".scala", ".sc"];
+const RB_EXTS = [".rb"];
+const PHP_EXTS = [".php"];
+const CS_EXTS = [".cs"];
+const CSS_EXTS = [".css", ".scss", ".sass", ".less", ".styl"];
 
-  // Python: external packages (no dots, not a local relative module) — skip.
-  if (/\.(py)$/.test(importerPath)) {
-    // Relative Python import: from . import x / from .. import x / from .mod import y
-    if (imp.startsWith(".")) {
-      const importerDir = importerPath.includes("/") ? importerPath.slice(0, importerPath.lastIndexOf("/")) : "";
-      const parts = imp.split(".");
-      const upCount = parts.filter((p) => p === "").length;
-      const moduleName = parts.filter((p) => p !== "").join(".");
-      let baseDir = importerDir;
-      for (let i = 0; i < upCount - 1; i++) {
-        baseDir = baseDir.includes("/") ? baseDir.slice(0, baseDir.lastIndexOf("/")) : "";
-      }
-      const candidate = moduleName ? `${baseDir ? baseDir + "/" : ""}${moduleName.replace(/\./g, "/")}` : baseDir;
-      return resolvePyCandidate(candidate, fileSet);
-    }
-    // Absolute-ish python import: treat as path relative to repo root.
-    return resolvePyCandidate(imp.replace(/\./g, "/"), fileSet);
-  }
+function dirOf(path: string): string {
+  return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+}
 
-  // JS/TS: skip external (non-relative) imports.
-  if (!imp.startsWith(".") && !imp.startsWith("/")) return null;
+function joinPath(dir: string, rest: string): string {
+  return dir ? `${dir}/${rest}` : rest;
+}
 
-  const importerDir = importerPath.includes("/") ? importerPath.slice(0, importerPath.lastIndexOf("/")) : "";
-
-  let base: string;
-  if (imp.startsWith("/")) {
-    base = imp.slice(1);
-  } else if (imp.startsWith("./")) {
-    base = `${importerDir ? importerDir + "/" : ""}${imp.slice(2)}`;
-  } else if (imp.startsWith("../")) {
+function resolveRelative(imp: string, importerDir: string): string {
+  if (imp.startsWith("/")) return imp.slice(1);
+  if (imp.startsWith("./")) return joinPath(importerDir, imp.slice(2));
+  if (imp.startsWith("../")) {
     let dir = importerDir;
     let rest = imp;
     while (rest.startsWith("../")) {
       dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
       rest = rest.slice(3);
     }
-    base = `${dir ? dir + "/" : ""}${rest}`;
-  } else {
-    base = `${importerDir ? importerDir + "/" : ""}${imp}`;
+    return joinPath(dir, rest);
   }
-
-  return resolveJsCandidate(base, fileSet);
+  return joinPath(importerDir, imp);
 }
 
-function resolveJsCandidate(base: string, fileSet: Set<string>): string | null {
-  const tries: string[] = [];
-  for (const ext of SUPPORTED_EXTENSIONS) {
-    tries.push(base + ext);
-    tries.push(`${base}/index${ext}`);
-  }
-  for (const t of tries) {
-    if (fileSet.has(t)) return t;
+function tryCandidates(bases: string[], exts: string[], fileSet: Set<string>): string | null {
+  for (const base of bases) {
+    for (const ext of exts) {
+      if (fileSet.has(base + ext)) return base + ext;
+      if (ext.startsWith("/")) {
+        if (fileSet.has(base + ext)) return base + ext;
+      } else {
+        if (fileSet.has(`${base}/index${ext}`)) return `${base}/index${ext}`;
+      }
+    }
+    if (fileSet.has(base)) return base;
   }
   return null;
 }
 
-function resolvePyCandidate(base: string, fileSet: Set<string>): string | null {
-  const tries = [`${base}.py`, `${base}/__init__.py`];
-  for (const t of tries) {
-    if (fileSet.has(t)) return t;
+/**
+ * Resolve a raw import string to an actual filepath within the repo's file set.
+ * Returns null for external package imports or unresolvable paths.
+ * Strategy is language-aware but the final check is always: does this path exist in the repo?
+ */
+function resolveImport(rawImport: string, importerPath: string, fileSet: Set<string>): string | null {
+  const imp = rawImport.trim();
+  if (!imp) return null;
+  const importerDir = dirOf(importerPath);
+  const lower = importerPath.toLowerCase();
+
+  // --- Relative-path style imports (JS/TS, CSS, PHP, Ruby require_relative, C #include "...") ---
+  if (imp.startsWith(".") || imp.startsWith("/")) {
+    const base = resolveRelative(imp, importerDir);
+    let exts: string[];
+    if (/\.(mjs|cjs|js|jsx|ts|tsx|vue|svelte|astro)$/.test(lower)) exts = JS_EXTS;
+    else if (/\.(css|scss|sass|less|styl)$/.test(lower)) exts = CSS_EXTS;
+    else if (lower.endsWith(".php")) exts = PHP_EXTS;
+    else if (lower.endsWith(".rb")) exts = RB_EXTS;
+    else if (/\.(c|h|cc|cpp|cxx|hpp|hxx)$/.test(lower)) exts = C_EXTS;
+    else exts = JS_EXTS;
+    return tryCandidates([base], exts, fileSet);
   }
+
+  // --- Python: dotted module paths ---
+  if (lower.endsWith(".py")) {
+    const asPath = imp.replace(/\./g, "/");
+    return tryCandidates([asPath], PY_EXTS, fileSet);
+  }
+
+  // --- C/C++: #include <foo/bar.h> or "foo/bar.h" → relative to root or importer ---
+  if (/\.(c|h|cc|cpp|cxx|hpp|hxx)$/.test(lower)) {
+    return tryCandidates([imp, joinPath(importerDir, imp)], C_EXTS, fileSet);
+  }
+
+  // --- Go: import "path/to/pkg" → relative to root ---
+  if (lower.endsWith(".go")) {
+    return tryCandidates([imp], GO_EXTS, fileSet);
+  }
+
+  // --- Rust: use crate::foo::bar; use foo::bar (external) ---
+  if (lower.endsWith(".rs")) {
+    if (imp.startsWith("crate::")) {
+      const asPath = imp.slice("crate::".length).replace(/::/g, "/").replace(/::\{[^}]*\}/, "");
+      return tryCandidates([asPath], RUST_EXTS, fileSet);
+    }
+    if (imp.startsWith("self::") || imp.startsWith("super::")) {
+      const cleaned = imp.replace(/^(self|super)::/, "").replace(/::/g, "/");
+      return tryCandidates([joinPath(importerDir, cleaned)], RUST_EXTS, fileSet);
+    }
+    return null; // external crate
+  }
+
+  // --- Java/Kotlin/Scala: import foo.bar.Baz → dots to slashes ---
+  if (/\.(java|kt|kts|scala|sc)$/.test(lower)) {
+    const parts = imp.replace(/\.\*$/, "").split(".");
+    const asPath = parts.join("/");
+    return tryCandidates([asPath], JVM_EXTS, fileSet);
+  }
+
+  // --- Ruby: require "foo" → relative to root ---
+  if (lower.endsWith(".rb")) {
+    return tryCandidates([imp, joinPath(importerDir, imp)], RB_EXTS, fileSet);
+  }
+
+  // --- PHP: require/include "path" → relative to importer ---
+  if (lower.endsWith(".php")) {
+    return tryCandidates([joinPath(importerDir, imp), imp], PHP_EXTS, fileSet);
+  }
+
+  // --- C#: using foo.Bar → dots to slashes ---
+  if (lower.endsWith(".cs")) {
+    const asPath = imp.split(".").join("/");
+    return tryCandidates([asPath], CS_EXTS, fileSet);
+  }
+
+  // --- CSS: @import "foo.css" → relative to importer ---
+  if (/\.(css|scss|sass|less|styl)$/.test(lower)) {
+    return tryCandidates([joinPath(importerDir, imp), imp], CSS_EXTS, fileSet);
+  }
+
   return null;
 }
 
@@ -172,7 +233,7 @@ Deno.serve(async (req: Request) => {
     for (const f of fileRows) {
       const resolved = new Set<string>();
       for (const raw of f.imports || []) {
-        const target = resolveImport(raw, f.filepath, fileSet, new Map());
+        const target = resolveImport(raw, f.filepath, fileSet);
         if (target && target !== f.filepath && fileSet.has(target)) {
           resolved.add(target);
         }

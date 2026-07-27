@@ -6,14 +6,47 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-const SUPPORTED_EXTENSIONS = [".js", ".ts", ".jsx", ".tsx", ".py"];
+// Skip obvious binary/asset/generated files — everything else is ranked.
+const BLOCKED_EXTENSIONS = [
+  ".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".tiff", ".webp", ".svg",
+  ".mp4", ".mp3", ".wav", ".ogg", ".avi", ".mov", ".webm",
+  ".zip", ".tar", ".gz", ".bz2", ".7z", ".rar",
+  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+  ".woff", ".woff2", ".ttf", ".otf", ".eot",
+  ".exe", ".dll", ".so", ".dylib", ".bin", ".dat",
+  ".lock", ".min.js", ".min.css",
+  ".pyc", ".pyo", ".class", ".o", ".a", ".lib",
+];
 
-// Matches: import X from '...'; import { a } from "..."; import '...';
+const BLOCKED_DIRS = [
+  "node_modules/", ".git/", "vendor/", "dist/", "build/", "__pycache__/",
+  ".next/", ".nuxt/", ".output/", ".svelte-kit/", ".turbo/", ".vercel/",
+];
+
+const MAX_FILES = 2000;
+
+// JS/TS: import X from '...'; import { a } from "..."; import '...';
 const JS_IMPORT_RE = /import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-// Matches: require('...'); require("...")
+// JS/TS: require('...'); require("...")
 const REQUIRE_RE = /require\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-// Matches: import os; from os import path; from package.module import a, b
+// Python: import os; from os import path
 const PY_IMPORT_RE = /^\s*(?:from\s+([\w\.]+)\s+import\s+[\w\*,\s]+|import\s+([\w\.]+(?:\s+as\s+\w+)?))$/gm;
+// C/C++: #include "..." or #include <...>
+const C_INCLUDE_RE = /#include\s*[<"]([^>"]+)[>"]/g;
+// Go: import "path" or import ( ... "path" ... )
+const GO_IMPORT_RE = /import\s*(?:\(\s*([\s\S]*?)\s*\)|"([^"]+)")/g;
+// Rust: use crate::...; use foo::bar;
+const RUST_USE_RE = /use\s+([\w:]+(?:::\{[^}]*})?)/g;
+// Java/Kotlin/Scala: import foo.bar.Baz;
+const JAVA_IMPORT_RE = /import\s+([\w\.]+(?:\.\*)?);/g;
+// Ruby: require_relative "..." ; require "..."
+const RUBY_REQUIRE_RE = /require_relative?\s+['"]([^'"]+)['"]/g;
+// PHP: require_once "..."; include "..."; require "..."; include_once "..."
+const PHP_INCLUDE_RE = /(?:require|include)(_once)?\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+// C#: using foo.Bar;
+const CS_USING_RE = /using\s+([\w\.]+);/g;
+// CSS: @import "..." or @import url("...")
+const CSS_IMPORT_RE = /@import\s+(?:url\()?['"]([^'"]+)['"]\)?/g;
 
 interface TreeEntry {
   path: string;
@@ -34,8 +67,10 @@ function parseGithubUrl(raw: string): { owner: string; repo: string; branch: str
   return { owner, repo, branch };
 }
 
-function hasSupportedExt(path: string): boolean {
-  return SUPPORTED_EXTENSIONS.some((ext) => path.endsWith(ext));
+function isBlocked(path: string): boolean {
+  if (BLOCKED_DIRS.some((d) => path.startsWith(d) || path.includes("/" + d))) return true;
+  const lower = path.toLowerCase();
+  return BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 function extractImports(content: string, filepath: string): string[] {
@@ -49,16 +84,68 @@ function extractImports(content: string, filepath: string): string[] {
   };
 
   let m: RegExpExecArray | null;
-  while ((m = JS_IMPORT_RE.exec(content)) !== null) push(m[1]);
-  JS_IMPORT_RE.lastIndex = 0;
-  while ((m = REQUIRE_RE.exec(content)) !== null) push(m[1]);
-  REQUIRE_RE.lastIndex = 0;
-  if (filepath.endsWith(".py")) {
-    while ((m = PY_IMPORT_RE.exec(content)) !== null) {
-      push(m[1] || m[2]);
-    }
+  const lower = filepath.toLowerCase();
+
+  // JS/TS/JSX/TSX — always run these (also catch .mjs, .cjs, .vue, .svelte)
+  if (/\.(mjs|cjs|js|jsx|ts|tsx|vue|svelte|astro)$/.test(lower)) {
+    while ((m = JS_IMPORT_RE.exec(content)) !== null) push(m[1]);
+    JS_IMPORT_RE.lastIndex = 0;
+    while ((m = REQUIRE_RE.exec(content)) !== null) push(m[1]);
+    REQUIRE_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".py")) {
+    while ((m = PY_IMPORT_RE.exec(content)) !== null) push(m[1] || m[2]);
     PY_IMPORT_RE.lastIndex = 0;
   }
+
+  if (/\.(c|h|cc|cpp|cxx|hpp|hxx|c\+\+)$/.test(lower)) {
+    while ((m = C_INCLUDE_RE.exec(content)) !== null) push(m[1]);
+    C_INCLUDE_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".go")) {
+    while ((m = GO_IMPORT_RE.exec(content)) !== null) {
+      if (m[1]) {
+        const blockMatches = m[1].match(/"([^"]+)"/g);
+        if (blockMatches) for (const b of blockMatches) push(b.slice(1, -1));
+      } else if (m[2]) {
+        push(m[2]);
+      }
+    }
+    GO_IMPORT_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".rs")) {
+    while ((m = RUST_USE_RE.exec(content)) !== null) push(m[1]);
+    RUST_USE_RE.lastIndex = 0;
+  }
+
+  if (/\.(java|kt|kts|scala|sc)$/.test(lower)) {
+    while ((m = JAVA_IMPORT_RE.exec(content)) !== null) push(m[1]);
+    JAVA_IMPORT_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".rb")) {
+    while ((m = RUBY_REQUIRE_RE.exec(content)) !== null) push(m[1]);
+    RUBY_REQUIRE_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".php")) {
+    while ((m = PHP_INCLUDE_RE.exec(content)) !== null) push(m[2]);
+    PHP_INCLUDE_RE.lastIndex = 0;
+  }
+
+  if (lower.endsWith(".cs")) {
+    while ((m = CS_USING_RE.exec(content)) !== null) push(m[1]);
+    CS_USING_RE.lastIndex = 0;
+  }
+
+  if (/\.(css|scss|sass|less|styl)$/.test(lower)) {
+    while ((m = CSS_IMPORT_RE.exec(content)) !== null) push(m[1]);
+    CSS_IMPORT_RE.lastIndex = 0;
+  }
+
   return imports;
 }
 
@@ -82,7 +169,6 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    // Create repo record in pending state.
     const { data: repo, error: repoErr } = await supabase
       .from("repos")
       .insert({ github_url: githubUrl, status: "processing" })
@@ -111,7 +197,6 @@ Deno.serve(async (req: Request) => {
       return await markFailed(e.message);
     }
 
-    // Fetch the file tree (recursive).
     const treeUrl = `https://api.github.com/repos/${owner}/${repoName}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
     const treeRes = await fetch(treeUrl, {
       headers: {
@@ -125,9 +210,11 @@ Deno.serve(async (req: Request) => {
       return await markFailed(`GitHub tree fetch failed (${treeRes.status}): ${detail.slice(0, 200)}`);
     }
     const treeJson = await treeRes.json();
-    const entries: TreeEntry[] = (treeJson.tree || []).filter(
-      (e: TreeEntry) => e.type === "blob" && hasSupportedExt(e.path)
+    const allEntries: TreeEntry[] = (treeJson.tree || []).filter(
+      (e: TreeEntry) => e.type === "blob" && !isBlocked(e.path)
     );
+    const entries = allEntries.slice(0, MAX_FILES);
+    const truncated = allEntries.length > MAX_FILES;
 
     if (entries.length === 0) {
       await supabase.from("repos").update({ status: "complete" }).eq("id", repoId);
@@ -136,10 +223,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Fetch raw content for each file and extract imports.
     const rawBase = `https://raw.githubusercontent.com/${owner}/${repoName}/${encodeURIComponent(branch)}/`;
     const rows: Array<{ repo_id: string; filepath: string; imports: string[] }> = [];
-    const BATCH = 8;
+    const BATCH = 10;
     for (let i = 0; i < entries.length; i += BATCH) {
       const batch = entries.slice(i, i + BATCH);
       const results = await Promise.all(
@@ -165,7 +251,7 @@ Deno.serve(async (req: Request) => {
     await supabase.from("repos").update({ status: "complete" }).eq("id", repoId);
 
     return new Response(
-      JSON.stringify({ repo_id: repoId, file_count: rows.length, status: "complete" }),
+      JSON.stringify({ repo_id: repoId, file_count: rows.length, status: "complete", truncated }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err) {

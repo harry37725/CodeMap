@@ -810,6 +810,31 @@ function MarkdownRenderer({ content }: { content: string }) {
                 {block.text}
               </pre>
             );
+          case "table":
+            return (
+              <div key={i} className="overflow-x-auto rounded-lg border border-white/10">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead>
+                    <tr className="bg-white/5">
+                      {block.headers.map((h, hi) => (
+                        <th key={hi} className="px-3 py-2 font-semibold text-white border-b border-white/10 whitespace-nowrap">
+                          {renderInline(h)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri} className="border-b border-white/5 last:border-0">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3 py-2 align-top text-slate-300">{renderInline(cell)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
           case "p":
           default:
             return <p key={i} className="text-sm leading-relaxed">{renderInline(block.text)}</p>;
@@ -821,7 +846,15 @@ function MarkdownRenderer({ content }: { content: string }) {
 
 type MdBlock =
   | { type: "h1" | "h2" | "h3" | "h4" | "p" | "code"; text: string }
-  | { type: "ul" | "ol"; items: string[] };
+  | { type: "ul" | "ol"; items: string[] }
+  | { type: "table"; headers: string[]; rows: string[][] };
+
+function splitTableRow(line: string): string[] {
+  let t = line.trim();
+  if (t.startsWith("|")) t = t.slice(1);
+  if (t.endsWith("|")) t = t.slice(0, -1);
+  return t.split("|").map((c) => c.trim());
+}
 
 function parseMarkdown(md: string): MdBlock[] {
   const lines = md.split("\n");
@@ -879,13 +912,29 @@ function parseMarkdown(md: string): MdBlock[] {
       blocks.push({ type: "ol", items });
       continue;
     }
+    // Table: header row starting with "|", followed by a separator row like |---|---|
+    if (
+      /^\s*\|/.test(line) &&
+      i + 1 < lines.length &&
+      /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(lines[i + 1])
+    ) {
+      const headers = splitTableRow(line);
+      i += 2; // skip header row + separator row
+      const rows: string[][] = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) {
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
     if (line.trim() === "") {
       i++;
       continue;
     }
     // paragraph: collect consecutive non-empty lines
     const paraLines: string[] = [];
-    while (i < lines.length && lines[i].trim() !== "" && !/^#{1,4}\s/.test(lines[i]) && !/^\s*[-*]\s/.test(lines[i]) && !/^\s*\d+\.\s/.test(lines[i]) && !lines[i].trim().startsWith("```")) {
+    while (i < lines.length && lines[i].trim() !== "" && !/^#{1,4}\s/.test(lines[i]) && !/^\s*[-*]\s/.test(lines[i]) && !/^\s*\d+\.\s/.test(lines[i]) && !lines[i].trim().startsWith("```") && !/^\s*\|/.test(lines[i])) {
       paraLines.push(lines[i]);
       i++;
     }

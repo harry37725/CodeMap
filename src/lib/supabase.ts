@@ -80,3 +80,82 @@ export async function fetchHistory(): Promise<Repo[]> {
   if (error) throw new Error(error.message);
   return (data || []) as Repo[];
 }
+
+export async function chunkFiles(repoId: string): Promise<{ repo_id: string; chunks_created: number }> {
+  const res = await fetch(`${functionBase}/chunk-files`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ repo_id: repoId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `chunk-files failed (${res.status})`);
+  return data;
+}
+
+export async function embedChunks(repoId: string): Promise<{ repo_id: string; embedded: number }> {
+  const res = await fetch(`${functionBase}/embed-chunks`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ repo_id: repoId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `embed-chunks failed (${res.status})`);
+  return data;
+}
+
+export interface ChatSource {
+  filepath: string;
+  name: string | null;
+  startLine: number;
+  endLine: number;
+  code: string;
+}
+
+export interface ChatResponse {
+  answer: string;
+  sources: ChatSource[];
+}
+
+export async function askChat(repoId: string, question: string): Promise<ChatResponse> {
+  const res = await fetch(`${functionBase}/chat`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ repoId, question }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `chat failed (${res.status})`);
+  return data as ChatResponse;
+}
+
+export async function generateOnboarding(repoId: string): Promise<{ repo_id: string; generated: boolean }> {
+  const res = await fetch(`${functionBase}/generate-onboarding`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ repo_id: repoId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `generate-onboarding failed (${res.status})`);
+  return data;
+}
+
+export async function fetchOnboardingDoc(repoId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("onboarding_docs")
+    .select("content")
+    .eq("repo_id", repoId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? (data.content as string) : null;
+}

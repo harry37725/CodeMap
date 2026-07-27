@@ -1,0 +1,129 @@
+import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+};
+
+const HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
+const HF_API = `https://api-inference.huggingface.co/pipeline/feature-extraction/${HF_MODEL}`;
+const BATCH_SIZE = 16;
+const MAX_CHUNK_CHARS = 1200;
+
+interface ChunkRow {
+  id: string;
+  code: string;
+}
+
+async function embedTexts(texts: string[], apiKey: string): Promise<number[][]> {
+  const res = await fetch(HF_API, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ inputs: texts, options: { wait_for_model: true } }),
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`HF embedding failed (${res.status}): ${detail.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  // HF returns an array of token embeddings (number[][][]) — mean-pool to one vector per input.
+  return (data as number[][][]).map((tokenEmbeddings) => {
+    if (tokenEmbeddings.length === 0) return new Array(384).fill(0);
+    const dim = tokenEmbeddings[0].length;
+    const sum = new Array(dim).fill(0);
+    for (const tok of tokenEmbeddings) {
+      for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
+    }
+    const mean = sum.map((s) => s / tokenEmbeddings.length);
+    // L2 normalize.
+    const norm = Math.sqrt(mean.reduce((a, b) => a + b * b, 0)) || 1;
+    return mean.map((v) => v / norm);
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 200, headers: corsHeaders });
+  }
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const repoId: string | undefined = body.repo_id;
+    if (!repoId) {
+      return new Response(JSON.stringify({ error: "repo_id is required" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const apiKey = Deno.env.get("HUGGINGFACE_API_KEY");
+    if (!apiKey) {
+      return new Response(JSON.stringify({ error: "HUGGINGFACE_API_KEY secret not configured" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+    );
+
+    // Fetch all chunks with null embedding for this repo.
+    const { data: chunks, error: chunksErr } = await supabase
+      .from("chunks")
+      .select("id, code")
+      .eq("repo_id", repoId)
+      .is("embedding", null);
+    if (chunksErr) {
+      return new Response(JSON.stringify({ error: chunksErr.message }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!chunks || chunks.length === 0) {
+      return new Response(JSON.stringify({ repo_id: repoId, embedded: 0 }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const chunkRows = chunks as ChunkRow[];
+    let embedded = 0;
+
+    for (let i = 0; i < chunkRows.length; i += BATCH_SIZE) {
+      const batch = chunkRows.slice(i, i + BATCH_SIZE);
+      const inputs = batch.map((c) => c.code.slice(0, MAX_CHUNK_CHARS));
+      const embeddings = await embedTexts(inputs, apiKey);
+
+      const updates = batch.map((c, idx) => ({
+        id: c.id,
+        embedding: embeddings[idx],
+      }));
+
+      const { error: updateErr } = await supabase
+        .from("chunks")
+        .upsert(updates, { onConflict: "id" });
+      if (updateErr) {
+        return new Response(JSON.stringify({ error: `Update failed: ${updateErr.message}` }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      embedded += batch.length;
+    }
+
+    return new Response(
+      JSON.stringify({ repo_id: repoId, embedded }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  } catch (err) {
+    return new Response(JSON.stringify({ error: err.message }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});

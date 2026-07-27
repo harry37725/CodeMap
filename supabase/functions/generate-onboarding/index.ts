@@ -23,31 +23,33 @@ interface ChunkRow {
   code: string;
 }
 
-async function callClaude(prompt: string, apiKey: string): Promise<string> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+async function callGroq(prompt: string, apiKey: string): Promise<string> {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "claude-3-5-sonnet-20241022",
-      max_tokens: 4096,
-      system:
-        "You are CodeMap, an assistant that generates onboarding documentation for software repositories. " +
-        "You write clear, structured markdown for a new engineer joining the project.",
-      messages: [{ role: "user", content: prompt }],
+      model: "openai/gpt-oss-120b",
+      max_completion_tokens: 4096,
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are CodeMap, an assistant that generates onboarding documentation for software repositories. " +
+            "You write clear, structured markdown for a new engineer joining the project.",
+        },
+        { role: "user", content: prompt },
+      ],
     }),
   });
   if (!res.ok) {
     const detail = await res.text();
-    throw new Error(`Claude API failed (${res.status}): ${detail.slice(0, 300)}`);
+    throw new Error(`Groq API failed (${res.status}): ${detail.slice(0, 300)}`);
   }
   const data = await res.json();
-  return (data.content || [])
-    .map((b: { type: string; text?: string }) => b.text || "")
-    .join("");
+  return data.choices?.[0]?.message?.content || "";
 }
 
 Deno.serve(async (req: Request) => {
@@ -65,9 +67,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const claudeKey = Deno.env.get("ANTHROPIC_API_KEY");
-    if (!claudeKey) {
-      return new Response(JSON.stringify({ error: "ANTHROPIC_API_KEY secret not configured" }), {
+    const groqKey = Deno.env.get("GROQ_API_KEY");
+    if (!groqKey) {
+      return new Response(JSON.stringify({ error: "GROQ_API_KEY secret not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -151,7 +153,7 @@ Deno.serve(async (req: Request) => {
       `4. **Notable Patterns** — any architectural patterns, conventions, or structural observations you can identify from the code.\n` +
       `Base your analysis only on the provided files and code. If something is unclear, say so rather than speculating.`;
 
-    const content = await callClaude(prompt, claudeKey);
+    const content = await callGroq(prompt, groqKey);
 
     // Upsert into onboarding_docs (one per repo).
     const { error: upsertErr } = await supabase

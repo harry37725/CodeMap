@@ -10,6 +10,7 @@ const SUPPORTED_EXTENSIONS = [".js", ".ts", ".jsx", ".tsx", ".py"];
 
 interface FileRow {
   id: string;
+  repo_id: string;
   filepath: string;
   imports: string[];
 }
@@ -143,7 +144,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: files, error: filesErr } = await supabase
       .from("files")
-      .select("id, filepath, imports")
+      .select("id, repo_id, filepath, imports")
       .eq("repo_id", repoId);
     if (filesErr) {
       return new Response(JSON.stringify({ error: filesErr.message }), {
@@ -188,6 +189,7 @@ Deno.serve(async (req: Request) => {
 
     const updates = fileRows.map((f) => ({
       id: f.id,
+      repo_id: f.repo_id,
       centrality_score: scores.get(f.filepath) || 0,
       in_degree: (inAdj.get(f.filepath) || []).length,
       out_degree: (outAdj.get(f.filepath) || []).length,

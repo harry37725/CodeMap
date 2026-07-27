@@ -13,6 +13,7 @@ const MAX_CHUNK_CHARS = 1200;
 
 interface ChunkRow {
   id: string;
+  repo_id: string;
   code: string;
 }
 
@@ -87,7 +88,7 @@ Deno.serve(async (req: Request) => {
     // Fetch all chunks with null embedding for this repo.
     const { data: chunks, error: chunksErr } = await supabase
       .from("chunks")
-      .select("id, code")
+      .select("id, repo_id, code")
       .eq("repo_id", repoId)
       .is("embedding", null);
     if (chunksErr) {
@@ -112,6 +113,7 @@ Deno.serve(async (req: Request) => {
 
       const updates = batch.map((c, idx) => ({
         id: c.id,
+        repo_id: c.repo_id,
         embedding: embeddings[idx],
       }));
 

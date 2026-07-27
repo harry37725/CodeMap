@@ -1,0 +1,82 @@
+import { createClient } from "@supabase/supabase-js";
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+export interface Repo {
+  id: string;
+  github_url: string;
+  status: "pending" | "processing" | "complete" | "failed";
+  created_at: string;
+}
+
+export interface FileRow {
+  id: string;
+  repo_id: string;
+  filepath: string;
+  imports: string[];
+  centrality_score: number;
+  in_degree: number;
+  out_degree: number;
+}
+
+const functionBase = `${supabaseUrl}/functions/v1`;
+
+export async function analyzeRepo(githubUrl: string): Promise<{ repo_id: string; file_count: number; status: string }> {
+  const res = await fetch(`${functionBase}/analyze-repo`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ github_url: githubUrl }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `analyze-repo failed (${res.status})`);
+  return data;
+}
+
+export async function buildGraph(repoId: string): Promise<{ repo_id: string; files_ranked: number; status: string }> {
+  const res = await fetch(`${functionBase}/build-graph`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ repo_id: repoId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `build-graph failed (${res.status})`);
+  return data;
+}
+
+export async function fetchFiles(repoId: string): Promise<FileRow[]> {
+  const { data, error } = await supabase
+    .from("files")
+    .select("id, repo_id, filepath, imports, centrality_score, in_degree, out_degree")
+    .eq("repo_id", repoId);
+  if (error) throw new Error(error.message);
+  return (data || []) as FileRow[];
+}
+
+export async function fetchRepo(repoId: string): Promise<Repo | null> {
+  const { data, error } = await supabase
+    .from("repos")
+    .select("id, github_url, status, created_at")
+    .eq("id", repoId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as Repo | null;
+}
+
+export async function fetchHistory(): Promise<Repo[]> {
+  const { data, error } = await supabase
+    .from("repos")
+    .select("id, github_url, status, created_at")
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (error) throw new Error(error.message);
+  return (data || []) as Repo[];
+}

@@ -166,7 +166,7 @@ function LandingView({
           </div>
 
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight mb-5">
-            <span className="text-violet-700">See how a codebase </span>
+            <span className="text-[#712287]">See how a codebase </span>
             <span className="text-slate-500">actually fits together.</span>
           </h1>
 

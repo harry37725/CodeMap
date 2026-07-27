@@ -7,7 +7,7 @@ const corsHeaders = {
 };
 
 const HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
-const HF_API = `https://api-inference.huggingface.co/pipeline/feature-extraction/${HF_MODEL}`;
+const HF_API = `https://router.huggingface.co/hf-inference/models/${HF_MODEL}/pipeline/feature-extraction`;
 const MAX_QUESTION_CHARS = 500;
 
 interface MatchChunk {
@@ -18,6 +18,20 @@ interface MatchChunk {
   end_line: number;
   code: string;
   chunk_type: string;
+}
+
+function l2Normalize(vec: number[]): number[] {
+  const norm = Math.sqrt(vec.reduce((a, b) => a + b * b, 0)) || 1;
+  return vec.map((v) => v / norm);
+}
+
+function meanPoolTokens(tokenEmbeddings: number[][]): number[] {
+  const dim = tokenEmbeddings[0].length;
+  const sum = new Array(dim).fill(0);
+  for (const tok of tokenEmbeddings) {
+    for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
+  }
+  return sum.map((s) => s / tokenEmbeddings.length);
 }
 
 async function embedQuestion(text: string, apiKey: string): Promise<number[]> {
@@ -34,16 +48,14 @@ async function embedQuestion(text: string, apiKey: string): Promise<number[]> {
     throw new Error(`HF embedding failed (${res.status}): ${detail.slice(0, 200)}`);
   }
   const data = await res.json();
-  const tokenEmbeddings = (data as number[][][])[0];
-  if (!tokenEmbeddings || tokenEmbeddings.length === 0) return new Array(384).fill(0);
-  const dim = tokenEmbeddings[0].length;
-  const sum = new Array(dim).fill(0);
-  for (const tok of tokenEmbeddings) {
-    for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
-  }
-  const mean = sum.map((s) => s / tokenEmbeddings.length);
-  const norm = Math.sqrt(mean.reduce((a, b) => a + b * b, 0)) || 1;
-  return mean.map((v) => v / norm);
+  // The router API returns one entry per input. That entry is either already a
+  // flat pooled vector (number[]) or raw per-token embeddings (number[][]) —
+  // detect which shape we got and only mean-pool in the latter case.
+  const entry = (data as unknown[])[0] as number[] | number[][];
+  if (!entry || entry.length === 0) return new Array(384).fill(0);
+  const isTokenLevel = Array.isArray(entry[0]);
+  const pooled = isTokenLevel ? meanPoolTokens(entry as number[][]) : (entry as number[]);
+  return l2Normalize(pooled);
 }
 
 function vectorLiteral(vec: number[]): string {

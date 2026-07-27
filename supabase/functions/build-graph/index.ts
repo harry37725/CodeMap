@@ -190,6 +190,8 @@ Deno.serve(async (req: Request) => {
     const updates = fileRows.map((f) => ({
       id: f.id,
       repo_id: f.repo_id,
+      filepath: f.filepath,
+      imports: f.imports,
       centrality_score: scores.get(f.filepath) || 0,
       in_degree: (inAdj.get(f.filepath) || []).length,
       out_degree: (outAdj.get(f.filepath) || []).length,

@@ -32,7 +32,7 @@ async function callGroq(prompt: string, apiKey: string): Promise<string> {
     },
     body: JSON.stringify({
       model: "openai/gpt-oss-120b",
-      max_completion_tokens: 4096,
+      max_completion_tokens: 2000,
       messages: [
         {
           role: "system",
@@ -80,13 +80,13 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    // Top 15 files by centrality.
+    // Top 10 files by centrality.
     const { data: topFiles, error: filesErr } = await supabase
       .from("files")
       .select("id, filepath, centrality_score, in_degree, out_degree")
       .eq("repo_id", repoId)
       .order("centrality_score", { ascending: false })
-      .limit(15);
+      .limit(10);
     if (filesErr) {
       return new Response(JSON.stringify({ error: filesErr.message }), {
         status: 500,
@@ -120,7 +120,7 @@ Deno.serve(async (req: Request) => {
     const chunkRows = (chunks || []) as ChunkRow[];
 
     // Build context: for each top file, include its centrality + its chunks (truncated).
-    const MAX_CHUNK_CODE = 800;
+    const MAX_CHUNK_CODE = 400;
     const chunksByFile = new Map<string, ChunkRow[]>();
     for (const c of chunkRows) {
       const arr = chunksByFile.get(c.file_id) || [];
@@ -132,7 +132,7 @@ Deno.serve(async (req: Request) => {
       .map((f, i) => {
         const fileChunks = chunksByFile.get(f.id) || [];
         const chunkTexts = fileChunks
-          .slice(0, 3) // up to 3 chunks per file to keep prompt bounded
+          .slice(0, 2) // up to 2 chunks per file to keep prompt within Groq's TPM limit
           .map(
             (c) =>
               `  [${c.chunk_type}${c.name ? `: ${c.name}` : ""} lines ${c.start_line}-${c.end_line}]\n${c.code.slice(0, MAX_CHUNK_CODE)}`

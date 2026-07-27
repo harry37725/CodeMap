@@ -50,7 +50,7 @@ function vectorLiteral(vec: number[]): string {
   return `[${vec.join(",")}]`;
 }
 
-async function callClaude(question: string, context: MatchChunk[], apiKey: string): Promise<string> {
+async function callGroq(question: string, context: MatchChunk[], apiKey: string): Promise<string> {
   const contextBlocks = context
     .map(
       (c, i) =>
@@ -69,29 +69,27 @@ async function callClaude(question: string, context: MatchChunk[], apiKey: strin
     `Here are code chunks from the repository, retrieved by semantic similarity to your question:\n\n${contextBlocks}\n\n` +
     `Question: ${question}\n\nAnswer:`;
 
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "claude-3-5-sonnet-20241022",
-      max_tokens: 1024,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }],
+      model: "openai/gpt-oss-120b",
+      max_completion_tokens: 1024,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
     }),
   });
   if (!res.ok) {
     const detail = await res.text();
-    throw new Error(`Claude API failed (${res.status}): ${detail.slice(0, 300)}`);
+    throw new Error(`Groq API failed (${res.status}): ${detail.slice(0, 300)}`);
   }
   const data = await res.json();
-  const text = (data.content || [])
-    .map((b: { type: string; text?: string }) => b.text || "")
-    .join("");
-  return text;
+  return data.choices?.[0]?.message?.content || "";
 }
 
 Deno.serve(async (req: Request) => {
@@ -111,15 +109,15 @@ Deno.serve(async (req: Request) => {
     }
 
     const hfKey = Deno.env.get("HUGGINGFACE_API_KEY");
-    const claudeKey = Deno.env.get("ANTHROPIC_API_KEY");
+    const groqKey = Deno.env.get("GROQ_API_KEY");
     if (!hfKey) {
       return new Response(JSON.stringify({ error: "HUGGINGFACE_API_KEY secret not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    if (!claudeKey) {
-      return new Response(JSON.stringify({ error: "ANTHROPIC_API_KEY secret not configured" }), {
+    if (!groqKey) {
+      return new Response(JSON.stringify({ error: "GROQ_API_KEY secret not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -159,7 +157,7 @@ Deno.serve(async (req: Request) => {
     const context = matches as MatchChunk[];
 
     // Call Claude with retrieved context.
-    const answer = await callClaude(question, context, claudeKey);
+    const answer = await callGroq(question, context, groqKey);
 
     const sources = context.map((c) => ({
       filepath: c.filepath,

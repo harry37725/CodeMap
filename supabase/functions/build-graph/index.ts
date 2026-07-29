@@ -268,8 +268,31 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Persist resolved edges for graph visualization.
+    const pathToId = new Map(fileRows.map((f) => [f.filepath, f.id]));
+    const edgeRows: Array<{ repo_id: string; source: string; target: string }> = [];
+    const seenEdges = new Set<string>();
+    for (const f of fileRows) {
+      for (const target of outAdj.get(f.filepath) || []) {
+        const targetId = pathToId.get(target);
+        if (!targetId) continue;
+        const key = `${f.id}:${targetId}`;
+        if (seenEdges.has(key)) continue;
+        seenEdges.add(key);
+        edgeRows.push({ repo_id: repoId, source: f.id, target: targetId });
+      }
+    }
+
+    await supabase.from("graph_edges").delete().eq("repo_id", repoId);
+    if (edgeRows.length > 0) {
+      const EDGE_BATCH = 500;
+      for (let i = 0; i < edgeRows.length; i += EDGE_BATCH) {
+        await supabase.from("graph_edges").insert(edgeRows.slice(i, i + EDGE_BATCH));
+      }
+    }
+
     return new Response(
-      JSON.stringify({ repo_id: repoId, files_ranked: updates.length, status: "complete" }),
+      JSON.stringify({ repo_id: repoId, files_ranked: updates.length, edges: edgeRows.length, status: "complete" }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err) {

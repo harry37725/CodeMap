@@ -159,3 +159,17 @@ export async function fetchOnboardingDoc(repoId: string): Promise<string | null>
   if (error) throw new Error(error.message);
   return data ? (data.content as string) : null;
 }
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+}
+
+export async function fetchGraphEdges(repoId: string): Promise<GraphEdge[]> {
+  const { data, error } = await supabase
+    .from("graph_edges")
+    .select("source, target")
+    .eq("repo_id", repoId);
+  if (error) throw new Error(error.message);
+  return (data || []) as GraphEdge[];
+}

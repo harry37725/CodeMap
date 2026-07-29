@@ -29,6 +29,10 @@ function dirOf(path: string): string {
   return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 }
 
+function basenameOf(path: string): string {
+  return path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path;
+}
+
 function joinPath(dir: string, rest: string): string {
   return dir ? `${dir}/${rest}` : rest;
 }
@@ -64,11 +68,30 @@ function tryCandidates(bases: string[], exts: string[], fileSet: Set<string>): s
 }
 
 /**
+ * Resolve a bare filename (no path separators) by matching the basename of every
+ * filepath in the repo. Prioritizes matches in the same directory as the importer.
+ * Returns null if no file in the repo has a matching basename.
+ */
+function resolveByBasename(imp: string, importerDir: string, basenameIndex: Map<string, string[]>): string | null {
+  const candidates = basenameIndex.get(imp);
+  if (!candidates || candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  // Prefer a match in the same directory as the importing file.
+  const sameDir = candidates.find((p) => dirOf(p) === importerDir);
+  return sameDir || candidates[0];
+}
+
+/**
  * Resolve a raw import string to an actual filepath within the repo's file set.
  * Returns null for external package imports or unresolvable paths.
  * Strategy is language-aware but the final check is always: does this path exist in the repo?
  */
-function resolveImport(rawImport: string, importerPath: string, fileSet: Set<string>): string | null {
+function resolveImport(
+  rawImport: string,
+  importerPath: string,
+  fileSet: Set<string>,
+  basenameIndex: Map<string, string[]>
+): string | null {
   const imp = rawImport.trim();
   if (!imp) return null;
   const importerDir = dirOf(importerPath);
@@ -95,6 +118,10 @@ function resolveImport(rawImport: string, importerPath: string, fileSet: Set<str
 
   // --- C/C++: #include <foo/bar.h> or "foo/bar.h" → relative to root or importer ---
   if (/\.(c|h|cc|cpp|cxx|hpp|hxx)$/.test(lower)) {
+    // Bare filename (no path separators): match by basename anywhere in the repo.
+    if (!imp.includes("/")) {
+      return resolveByBasename(imp, importerDir, basenameIndex);
+    }
     return tryCandidates([imp, joinPath(importerDir, imp)], C_EXTS, fileSet);
   }
 
@@ -223,6 +250,15 @@ Deno.serve(async (req: Request) => {
     const fileRows = files as FileRow[];
     const fileSet = new Set(fileRows.map((f) => f.filepath));
 
+    // Build a basename → [filepath] index for bare-filename import resolution.
+    const basenameIndex = new Map<string, string[]>();
+    for (const f of fileRows) {
+      const base = basenameOf(f.filepath);
+      const list = basenameIndex.get(base);
+      if (list) list.push(f.filepath);
+      else basenameIndex.set(base, [f.filepath]);
+    }
+
     const outAdj = new Map<string, string[]>();
     const inAdj = new Map<string, string[]>();
     for (const f of fileRows) {
@@ -233,7 +269,7 @@ Deno.serve(async (req: Request) => {
     for (const f of fileRows) {
       const resolved = new Set<string>();
       for (const raw of f.imports || []) {
-        const target = resolveImport(raw, f.filepath, fileSet);
+        const target = resolveImport(raw, f.filepath, fileSet, basenameIndex);
         if (target && target !== f.filepath && fileSet.has(target)) {
           resolved.add(target);
         }

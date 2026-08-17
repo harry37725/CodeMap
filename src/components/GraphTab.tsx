@@ -211,8 +211,8 @@ function OverviewCardNode({ data }: { data: CardNodeData }) {
 }
 
 const nodeTypes: NodeTypes = {
-  fileCard: FileCardNode as React.ComponentType<never>,
-  overviewCard: OverviewCardNode as React.ComponentType<never>,
+  fileCard: FileCardNode as unknown as NodeTypes["fileCard"],
+  overviewCard: OverviewCardNode as unknown as NodeTypes["overviewCard"],
 };
 
 // ─── Custom Edge Types ────────────────────────────────────────────────────────

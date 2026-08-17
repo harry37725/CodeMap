@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Table2,
   Sparkles,
+  Wrench,
 } from "lucide-react";
 import {
   analyzeRepo,
@@ -35,6 +36,7 @@ import {
   type ChatSource,
 } from "@/lib/supabase";
 import GraphTab from "@/components/GraphTab";
+import IssueSolverView from "@/components/IssueSolverView";
 
 type SortKey = "centrality_score" | "filepath" | "in_degree" | "out_degree";
 type SortDir = "asc" | "desc";
@@ -70,7 +72,7 @@ function StatusBadge({ status }: { status: Repo["status"] }) {
 
 export default function App() {
   const [route, setRoute] = useState<
-    { name: "home" } | { name: "loading"; repoId: string; url: string } | { name: "results"; repoId: string }
+    { name: "home" } | { name: "loading"; repoId: string; url: string } | { name: "results"; repoId: string } | { name: "solver" }
   >({ name: "home" });
 
   useEffect(() => {
@@ -80,6 +82,8 @@ export default function App() {
         const id = hash.slice("/repo/".length);
         if (id) setRoute({ name: "results", repoId: id });
         else setRoute({ name: "home" });
+      } else if (hash.startsWith("/solve")) {
+        setRoute({ name: "solver" });
       } else {
         setRoute({ name: "home" });
       }
@@ -99,21 +103,31 @@ export default function App() {
     setRoute({ name: "home" });
   }, []);
 
+  const goSolve = useCallback(() => {
+    window.location.hash = "/solve";
+    setRoute({ name: "solver" });
+  }, []);
+
   if (route.name === "loading") {
     return <LoadingView repoId={route.repoId} url={route.url} onDone={goToResults} onHome={goHome} />;
   }
   if (route.name === "results") {
     return <ResultsView repoId={route.repoId} onHome={goHome} />;
   }
-  return <LandingView onAnalyze={(url, repoId) => setRoute({ name: "loading", repoId, url })} onOpen={goToResults} />;
+  if (route.name === "solver") {
+    return <IssueSolverView onHome={goHome} />;
+  }
+  return <LandingView onAnalyze={(url, repoId) => setRoute({ name: "loading", repoId: repoId ?? "", url })} onOpen={goToResults} onSolve={goSolve} />;
 }
 
 function LandingView({
   onAnalyze,
   onOpen,
+  onSolve,
 }: {
   onAnalyze: (url: string, repoId?: string) => void;
   onOpen: (repoId: string) => void;
+  onSolve: () => void;
 }) {
   const [url, setUrl] = useState("");
   const [history, setHistory] = useState<Repo[]>([]);
@@ -153,7 +167,13 @@ function LandingView({
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
           <Network className="w-6 h-6 text-teal-400" />
           <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
-          <span className="ml-auto text-xs text-slate-500 font-mono">architectural importance analyzer</span>
+          <button
+            onClick={onSolve}
+            className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-slate-300 hover:text-teal-400 hover:border-teal-500/40 text-xs font-mono transition"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            Solve an Issue
+          </button>
         </div>
       </header>
 

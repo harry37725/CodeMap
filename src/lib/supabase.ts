@@ -173,3 +173,139 @@ export async function fetchGraphEdges(repoId: string): Promise<GraphEdge[]> {
   if (error) throw new Error(error.message);
   return (data || []) as GraphEdge[];
 }
+
+// ─── Issue Solver types & functions ──────────────────────────────────────────
+
+export interface IssueSolverSession {
+  id: string;
+  repo_id: string;
+  github_url: string;
+  issue_number: number | null;
+  issue_text: string;
+  stage: "ingestion" | "issue" | "locate" | "fix" | "fork" | "pr" | "done";
+  analysis: {
+    explanation: string;
+    implicated_files: { filepath: string; name: string | null; start_line: number; end_line: number; chunk_type: string }[];
+    graph_context: string[];
+  } | null;
+  proposed_diff: string | null;
+  diff_reasoning: string | null;
+  fix_approved: boolean;
+  branch_name: string | null;
+  branch_url: string | null;
+  commit_sha: string | null;
+  fork_approved: boolean;
+  pr_url: string | null;
+  pr_number: number | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitHubUser {
+  login: string;
+  id: number;
+  name: string;
+}
+
+const functionHeaders = () => ({
+  "Content-Type": "application/json",
+  Authorization: `Bearer ${supabaseAnonKey}`,
+});
+
+export async function createSolverSession(
+  repoId: string,
+  githubUrl: string,
+  issueNumber: number | null,
+  issueText: string
+): Promise<IssueSolverSession> {
+  const res = await fetch(`${functionBase}/solve-issue`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "create_session", repo_id: repoId, github_url: githubUrl, issue_number: issueNumber, issue_text: issueText }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `create_session failed (${res.status})`);
+  return data.session as IssueSolverSession;
+}
+
+export async function locateIssue(sessionId: string): Promise<IssueSolverSession["analysis"]> {
+  const res = await fetch(`${functionBase}/solve-issue`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "locate", session_id: sessionId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `locate failed (${res.status})`);
+  return data.analysis;
+}
+
+export async function proposeFix(sessionId: string, feedback?: string): Promise<{ diff: string; reasoning: string }> {
+  const res = await fetch(`${functionBase}/solve-issue`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "propose_fix", session_id: sessionId, feedback }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `propose_fix failed (${res.status})`);
+  return { diff: data.diff, reasoning: data.reasoning };
+}
+
+export async function approveFix(sessionId: string): Promise<void> {
+  const res = await fetch(`${functionBase}/solve-issue`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "approve_fix", session_id: sessionId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `approve_fix failed (${res.status})`);
+}
+
+export async function getSolverSession(sessionId: string): Promise<IssueSolverSession | null> {
+  const res = await fetch(`${functionBase}/solve-issue`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "get_session", session_id: sessionId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `get_session failed (${res.status})`);
+  return data.session as IssueSolverSession | null;
+}
+
+export async function getGitHubUser(githubToken: string): Promise<GitHubUser> {
+  const res = await fetch(`${functionBase}/github-action`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "get_user", github_token: githubToken }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `get_user failed (${res.status})`);
+  return data as GitHubUser;
+}
+
+export async function applyToFork(githubToken: string, sessionId: string): Promise<{
+  branch_name: string;
+  branch_url: string;
+  commit_sha: string;
+  fork_full_name: string;
+}> {
+  const res = await fetch(`${functionBase}/github-action`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "apply_to_fork", session_id: sessionId, github_token: githubToken }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `apply_to_fork failed (${res.status})`);
+  return data;
+}
+
+export async function openPR(githubToken: string, sessionId: string): Promise<{ pr_url: string; pr_number: number }> {
+  const res = await fetch(`${functionBase}/github-action`, {
+    method: "POST",
+    headers: functionHeaders(),
+    body: JSON.stringify({ action: "open_pr", session_id: sessionId, github_token: githubToken }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `open_pr failed (${res.status})`);
+  return data;
+}

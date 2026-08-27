@@ -9,6 +9,10 @@ const corsHeaders = {
 const HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
 const HF_API = `https://router.huggingface.co/hf-inference/models/${HF_MODEL}/pipeline/feature-extraction`;
 const MAX_TEXT_CHARS = 2000;
+const MAX_CHUNK_CHARS = 800;
+const MAX_ISSUE_CHARS = 1500;
+const MAX_CODE_BLOCK_CHARS = 1200;
+const MAX_TOTAL_CODE_CHARS = 4000;
 
 // Stage 4 uses a stronger model, configurable via env. Falls back to the same model as chat.
 const FIX_MODEL = Deno.env.get("ISSUE_SOLVER_FIX_MODEL") || "openai/gpt-oss-120b";
@@ -229,11 +233,11 @@ Deno.serve(async (req: Request) => {
       // Embed the issue text
       const issueEmbedding = await embedText(issueText, hfKey);
 
-      // RAG retrieval: find most relevant code chunks
+      // RAG retrieval: find most relevant code chunks (keep small to stay under TPM)
       const { data: matches, error: matchErr } = await supabase.rpc("match_chunks", {
         p_repo_id: session.repo_id,
         p_embedding: vectorLiteral(issueEmbedding),
-        p_limit: 8,
+        p_limit: 4,
       });
 
       if (matchErr) {
@@ -280,7 +284,7 @@ Deno.serve(async (req: Request) => {
 
       const contextBlocks = chunks
         .map((c, i) =>
-          `--- Context ${i + 1}: ${c.filepath}${c.name ? ` (${c.chunk_type}: ${c.name})` : ""} [lines ${c.start_line}-${c.end_line}] ---\n${c.code}`
+          `--- Context ${i + 1}: ${c.filepath}${c.name ? ` (${c.chunk_type}: ${c.name})` : ""} [lines ${c.start_line}-${c.end_line}] ---\n${c.code.slice(0, MAX_CHUNK_CHARS)}`
         )
         .join("\n\n");
 
@@ -290,10 +294,11 @@ Deno.serve(async (req: Request) => {
         "For each implicated file, state: which file/function is involved, why it's relevant (grounded in the graph — e.g. centrality, what depends on it, what it depends on), and what's likely wrong. " +
         "Format your response as markdown with clear sections per file.";
 
+      const trimmedIssue = issueText.slice(0, MAX_ISSUE_CHARS);
       const userPrompt =
-        `## Issue Description\n${issueText}\n\n` +
+        `## Issue Description\n${trimmedIssue}\n\n` +
         `## Retrieved Code Chunks (ranked by semantic similarity to the issue)\n${contextBlocks}\n\n` +
-        `## Dependency Graph Context\n${graphContextParts.join("\n\n")}\n\n` +
+        `## Dependency Graph Context\n${graphContextParts.join("\n\n").slice(0, 1500)}\n\n` +
         `## Task\nIdentify which file(s) and function(s) are implicated in this issue. For each, explain why it's relevant (cite graph data: centrality, dependents, imports) and what's likely wrong. Be specific and concise.`;
 
       const explanation = await callLLM(systemPrompt, userPrompt, groqKey, EXPLAIN_MODEL);
@@ -369,16 +374,21 @@ Deno.serve(async (req: Request) => {
       const analysisData = session.analysis as { explanation?: string };
       const explanation = analysisData.explanation || "";
 
-      // Build the full code context
+      // Build the full code context (truncated to stay under TPM limits)
       const codeBlocks: string[] = [];
       const seenFiles = new Set<string>();
+      let totalCodeChars = 0;
       for (const chunk of (fileChunks || []) as { filepath: string; name: string | null; start_line: number; end_line: number; code: string; chunk_type: string }[]) {
+        if (totalCodeChars >= MAX_TOTAL_CODE_CHARS) break;
+        const remaining = MAX_TOTAL_CODE_CHARS - totalCodeChars;
+        const trimmedCode = chunk.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining));
         if (chunk.chunk_type === "file" && !seenFiles.has(chunk.filepath)) {
           seenFiles.add(chunk.filepath);
-          codeBlocks.push(`--- ${chunk.filepath} (full file) ---\n${chunk.code}`);
+          codeBlocks.push(`--- ${chunk.filepath} (full file) ---\n${trimmedCode}`);
         } else if (!seenFiles.has(chunk.filepath)) {
-          codeBlocks.push(`--- ${chunk.filepath} [lines ${chunk.start_line}-${chunk.end_line}] (${chunk.chunk_type}: ${chunk.name || "anonymous"}) ---\n${chunk.code}`);
+          codeBlocks.push(`--- ${chunk.filepath} [lines ${chunk.start_line}-${chunk.end_line}] (${chunk.chunk_type}: ${chunk.name || "anonymous"}) ---\n${trimmedCode}`);
         }
+        totalCodeChars += trimmedCode.length;
       }
 
       const systemPrompt =
@@ -390,8 +400,8 @@ Deno.serve(async (req: Request) => {
         "```diff\n<unified diff here>\n```\n\n## Reasoning\n<your reasoning here>";
 
       let userPrompt =
-        `## Issue\n${issueText}\n\n` +
-        `## Analysis\n${explanation}\n\n` +
+        `## Issue\n${issueText.slice(0, MAX_ISSUE_CHARS)}\n\n` +
+        `## Analysis\n${explanation.slice(0, 1500)}\n\n` +
         `## Current Code\n${codeBlocks.join("\n\n")}\n\n` +
         `## Task\nGenerate a unified diff to fix this issue. The diff must use proper --- /+++ headers with real file paths and @@ hunk headers.`;
 

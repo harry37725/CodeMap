@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   Github,
   Search,
@@ -228,6 +228,20 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
       setStage("fork_result");
     }
   };
+
+  // Auto-trigger the fork/push once the user has authenticated with GitHub
+  // and we're sitting in the "forking" stage. Previously nothing called
+  // handleApplyToFork here, so the UI showed a permanent spinner with no
+  // request ever sent. hasTriggeredForkRef guards against re-firing on
+  // re-renders (e.g. refreshSession updates) and against double-firing if
+  // the user re-authenticates.
+  const hasTriggeredForkRef = useRef(false);
+  useEffect(() => {
+    if (githubUser && githubToken && stage === "forking" && !hasTriggeredForkRef.current) {
+      hasTriggeredForkRef.current = true;
+      handleApplyToFork();
+    }
+  }, [githubUser, githubToken, stage]);
 
   // ─── Stage 5b: Open PR ───────────────────────────────────────────────────
   const handleOpenPR = async () => {

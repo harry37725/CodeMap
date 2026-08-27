@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   ArrowDown,
   ArrowUp,
+  ArrowRight,
+  Lock,
   FileCode2,
   Network,
   AlertCircle,
@@ -162,86 +164,44 @@ function LandingView({
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f10] text-slate-200 flex flex-col">
-      <header className="border-b border-white/5">
-        <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-teal-400" />
-          <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
-          <button
-            onClick={onSolve}
-            className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-slate-300 hover:text-teal-400 hover:border-teal-500/40 text-xs font-mono transition"
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            Solve an Issue
-          </button>
+    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex">
+      <aside className="hidden md:flex w-80 shrink-0 bg-[#0c1519] text-[#dce8f5] flex-col px-5 py-6">
+        <div className="flex items-center gap-3 mb-8">
+          <Network className="w-6 h-6 text-[#25d5c2]" />
+          <span className="font-mono text-lg font-bold tracking-tight text-white">CodeMap</span>
+          <button className="ml-auto text-[#8ea1b8] hover:text-white transition" aria-label="Collapse sidebar"><ChevronLeft className="w-4 h-4" /></button>
         </div>
-      </header>
-
-      <main className="flex-1 flex flex-col items-center justify-center px-6 py-16">
-        <div className="w-full max-w-2xl text-center">
-          <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-white mb-4">
-            Find the files that <span className="text-teal-400">matter most</span>
-          </h1>
-          <p className="text-slate-400 mb-10 text-lg">
-            Paste a GitHub repository URL. CodeMap parses every source file, builds a dependency graph, ranks each file by centrality, and lets you chat with the codebase.
-          </p>
-
-          <form onSubmit={submit} className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Github className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
-              <input
-                type="url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo"
-                disabled={loading}
-                className="w-full pl-11 pr-4 py-3.5 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !url.trim()}
-              className="px-6 py-3.5 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#0b0f10] font-semibold text-sm flex items-center justify-center gap-2 transition"
-            >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              {loading ? "Analyzing..." : "Analyze"}
+        <button onClick={() => { setUrl(""); window.location.hash = ""; }} className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border border-[#16776f] bg-[#0b292b] text-white font-mono text-sm hover:bg-[#103738] transition">
+          <span className="text-xl leading-none text-[#25d5c2]">+</span> New analysis
+        </button>
+        <div className="mt-7 flex items-center gap-2 text-[#7188a6] text-xs font-mono uppercase tracking-widest"><Clock className="w-4 h-4" /> History</div>
+        <div className="mt-4 space-y-2 overflow-y-auto">
+          {history.length === 0 ? <p className="text-sm text-[#7188a6] font-mono">Your analyses will appear here.</p> : history.map((repo) => (
+            <button key={repo.id} onClick={() => onOpen(repo.id)} className="w-full flex items-center gap-2.5 px-2 py-2.5 rounded-md hover:bg-white/5 transition text-left group">
+              <FileCode2 className="w-4 h-4 text-[#7e96b5] shrink-0" />
+              <span className="font-mono text-xs text-[#dce8f5] truncate flex-1">{shortUrl(repo.github_url)}</span>
+              <StatusBadge status={repo.status} />
             </button>
-          </form>
-
-          {error && (
-            <div className="mt-4 flex items-center justify-center gap-2 text-rose-400 text-sm">
-              <AlertCircle className="w-4 h-4" />
-              <span className="font-mono">{error}</span>
-            </div>
-          )}
+          ))}
         </div>
-
-        {history.length > 0 && (
-          <div className="w-full max-w-2xl mt-16">
-            <div className="flex items-center gap-2 text-slate-400 text-sm mb-3">
-              <Clock className="w-4 h-4" />
-              <span>Previously analyzed</span>
-            </div>
-            <div className="space-y-2">
-              {history.map((repo) => (
-                <button
-                  key={repo.id}
-                  onClick={() => onOpen(repo.id)}
-                  className="w-full flex items-center gap-3 px-4 py-3 rounded-lg bg-[#12181a] border border-white/5 hover:border-teal-500/40 hover:bg-[#161e20] transition text-left group"
-                >
-                  <FileCode2 className="w-4 h-4 text-slate-500 group-hover:text-teal-400 transition shrink-0" />
-                  <span className="font-mono text-sm text-slate-200 truncate flex-1">{shortUrl(repo.github_url)}</span>
-                  <StatusBadge status={repo.status} />
-                </button>
-              ))}
-            </div>
+        <button onClick={onSolve} className="mt-auto pt-6 flex items-center gap-2 text-xs font-mono text-[#8ea1b8] hover:text-[#25d5c2] transition"><Wrench className="w-3.5 h-3.5" /> Solve an issue</button>
+      </aside>
+      <main className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col items-center justify-center px-6 py-16">
+          <div className="w-full max-w-3xl text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#090909] text-white px-5 py-2 text-sm font-semibold shadow-sm mb-10"><Network className="w-4 h-4" /> Understand an unfamiliar repository in minutes</div>
+            <h1 className="text-5xl sm:text-6xl font-black tracking-tight leading-[0.98] text-[#6c3478] mb-6">See how a codebase <span className="text-[#637895]">actually<br />fits together.</span></h1>
+            <p className="text-[#496684] mb-12 text-lg sm:text-xl leading-relaxed max-w-2xl mx-auto">Paste any public GitHub repository. CodeMap maps dependencies, surfaces the files that matter most, and gives every new engineer a grounded path into the code.</p>
+            <form onSubmit={submit} className="flex flex-col sm:flex-row gap-3 max-w-3xl mx-auto">
+              <div className="relative flex-1"><Github className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-[#263b59]" /><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/repository" disabled={loading} className="w-full pl-12 pr-5 py-4 rounded-xl bg-[#bd8a4d] border-0 text-[#172b45] placeholder-[#172b45] font-mono text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#6c3478]/30 transition" /></div>
+              <button type="submit" disabled={loading || !url.trim()} className="px-7 py-4 rounded-xl bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 text-[#19304d] font-semibold text-sm flex items-center justify-center gap-2 transition shadow-sm">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4 order-2" />} {loading ? "Analyzing..." : "Map this repository"}</button>
+            </form>
+            {error && <div className="mt-4 flex items-center justify-center gap-2 text-rose-600 text-sm"><AlertCircle className="w-4 h-4" /><span className="font-mono">{error}</span></div>}
+            <div className="mt-5 flex items-center justify-center gap-5 text-sm text-[#496684]"><span className="flex items-center gap-1.5"><Lock className="w-4 h-4" /> Public repositories only</span><span className="flex items-center gap-1.5"><Sparkles className="w-4 h-4" /> No installation required</span></div>
           </div>
-        )}
+        </div>
+        <footer className="py-4 text-center text-xs text-[#496684] font-mono">CodeMap · dependency-graph centrality ranking + RAG</footer>
       </main>
-
-      <footer className="border-t border-white/5 py-5 text-center text-xs text-slate-600 font-mono">
-        CodeMap · dependency-graph centrality ranking + RAG
-      </footer>
     </div>
   );
 }
@@ -290,16 +250,16 @@ function LoadingView({ repoId, url, onDone, onHome }: { repoId: string; url: str
   }, [repoId, onDone]);
 
   return (
-    <div className="min-h-screen bg-[#0b0f10] text-slate-200 flex flex-col">
-      <header className="border-b border-white/5">
+    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
+      <header className="border-b border-[#d8dce3]">
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-teal-400" />
-          <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
+          <Network className="w-6 h-6 text-[#6c3478]" />
+          <span className="font-mono text-lg font-semibold tracking-tight text-[#263b59]">CodeMap</span>
         </div>
       </header>
       <main className="flex-1 flex flex-col items-center justify-center px-6">
         <div className="w-full max-w-md">
-          <p className="text-center font-mono text-sm text-slate-400 mb-8 truncate">{shortUrl(url)}</p>
+          <p className="text-center font-mono text-sm text-[#637895] mb-8 truncate">{shortUrl(url)}</p>
           <div className="space-y-4">
             {LOADING_STEPS.map((step, i) => {
               const state = i < stepIdx ? "done" : i === stepIdx ? "active" : "pending";
@@ -307,16 +267,16 @@ function LoadingView({ repoId, url, onDone, onHome }: { repoId: string; url: str
                 <div key={step} className="flex items-center gap-3">
                   <div className="w-6 h-6 flex items-center justify-center shrink-0">
                     {state === "done" ? (
-                      <div className="w-2.5 h-2.5 rounded-full bg-teal-400" />
+                      <div className="w-2.5 h-2.5 rounded-full bg-[#25d5c2]" />
                     ) : state === "active" ? (
-                      <Loader2 className="w-5 h-5 text-teal-400 animate-spin" />
+                      <Loader2 className="w-5 h-5 text-[#6c3478] animate-spin" />
                     ) : (
-                      <div className="w-2.5 h-2.5 rounded-full border border-slate-600" />
+                      <div className="w-2.5 h-2.5 rounded-full border border-[#9aaabd]" />
                     )}
                   </div>
                   <span
                     className={`font-mono text-sm ${
-                      state === "active" ? "text-teal-300" : state === "done" ? "text-slate-500" : "text-slate-600"
+                      state === "active" ? "text-[#6c3478]" : state === "done" ? "text-[#7890aa]" : "text-[#8ea1b8]"
                     }`}
                   >
                     {step}
@@ -331,7 +291,7 @@ function LoadingView({ repoId, url, onDone, onHome }: { repoId: string; url: str
                 <AlertCircle className="w-4 h-4" />
                 <span className="font-mono">{error}</span>
               </div>
-              <button onClick={onHome} className="text-teal-400 hover:text-teal-300 text-sm font-mono">
+              <button onClick={onHome} className="text-[#6c3478] hover:text-[#6c3478] text-sm font-mono">
                 Back to home
               </button>
             </div>
@@ -369,12 +329,12 @@ function ResultsView({ repoId, onHome }: { repoId: string; onHome: () => void })
   }, [repoId]);
 
   return (
-    <div className="min-h-screen bg-[#0b0f10] text-slate-200 flex flex-col">
-      <header className="border-b border-white/5">
+    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
+      <header className="border-b border-[#d8dce3]">
         <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-teal-400" />
-          <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
-          <button onClick={onHome} className="ml-auto flex items-center gap-1.5 text-sm text-slate-400 hover:text-teal-400 transition font-mono">
+          <Network className="w-6 h-6 text-[#6c3478]" />
+          <span className="font-mono text-lg font-semibold tracking-tight text-[#263b59]">CodeMap</span>
+          <button onClick={onHome} className="ml-auto flex items-center gap-1.5 text-sm text-[#637895] hover:text-[#6c3478] transition font-mono">
             <ChevronLeft className="w-4 h-4" />
             New analysis
           </button>
@@ -384,27 +344,27 @@ function ResultsView({ repoId, onHome }: { repoId: string; onHome: () => void })
       <main className="flex-1 max-w-6xl mx-auto w-full px-6 py-8">
         {loading ? (
           <div className="flex items-center justify-center py-32">
-            <Loader2 className="w-6 h-6 text-teal-400 animate-spin" />
+            <Loader2 className="w-6 h-6 text-[#6c3478] animate-spin" />
           </div>
         ) : error ? (
           <div className="flex flex-col items-center justify-center py-32 gap-3">
             <AlertCircle className="w-6 h-6 text-rose-400" />
             <p className="font-mono text-sm text-rose-400">{error}</p>
-            <button onClick={onHome} className="text-teal-400 hover:text-teal-300 text-sm font-mono mt-2">
+            <button onClick={onHome} className="text-[#6c3478] hover:text-[#6c3478] text-sm font-mono mt-2">
               Back to home
             </button>
           </div>
         ) : (
           <>
             <div className="mb-6">
-              <div className="flex items-center gap-2 text-slate-400 text-sm mb-1.5">
+              <div className="flex items-center gap-2 text-[#637895] text-sm mb-1.5">
                 <Github className="w-4 h-4" />
                 <span className="font-mono">{repo ? shortUrl(repo.github_url) : ""}</span>
                 {repo && <StatusBadge status={repo.status} />}
               </div>
             </div>
 
-            <div className="flex items-center gap-1 mb-6 border-b border-white/5">
+            <div className="flex items-center gap-1 mb-6 border-b border-[#d8dce3]">
               <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<Table2 className="w-4 h-4" />} label="Files" />
               <TabButton active={tab === "onboarding"} onClick={() => setTab("onboarding")} icon={<BookOpen className="w-4 h-4" />} label="Onboarding Doc" />
               <TabButton active={tab === "chat"} onClick={() => setTab("chat")} icon={<MessageSquare className="w-4 h-4" />} label="Chat" />
@@ -428,8 +388,8 @@ function TabButton({ active, onClick, icon, label }: { active: boolean; onClick:
       onClick={onClick}
       className={`flex items-center gap-2 px-4 py-2.5 text-sm font-mono transition border-b-2 -mb-px ${
         active
-          ? "text-teal-400 border-teal-400"
-          : "text-slate-400 border-transparent hover:text-slate-200"
+          ? "text-[#6c3478] border-[#6c3478]"
+          : "text-[#637895] border-transparent hover:text-[#263b59]"
       }`}
     >
       {icon}
@@ -484,14 +444,14 @@ function FilesTab({ repoId }: { repoId: string }) {
   };
 
   const sortIcon = (key: SortKey) => {
-    if (key !== sortKey) return <ArrowUpDown className="w-3.5 h-3.5 text-slate-600" />;
-    return sortDir === "asc" ? <ArrowUp className="w-3.5 h-3.5 text-teal-400" /> : <ArrowDown className="w-3.5 h-3.5 text-teal-400" />;
+    if (key !== sortKey) return <ArrowUpDown className="w-3.5 h-3.5 text-[#8ea1b8]" />;
+    return sortDir === "asc" ? <ArrowUp className="w-3.5 h-3.5 text-[#6c3478]" /> : <ArrowDown className="w-3.5 h-3.5 text-[#6c3478]" />;
   };
 
   if (loading) {
     return (
       <div className="flex items-center justify-center py-32">
-        <Loader2 className="w-6 h-6 text-teal-400 animate-spin" />
+        <Loader2 className="w-6 h-6 text-[#6c3478] animate-spin" />
       </div>
     );
   }
@@ -500,32 +460,32 @@ function FilesTab({ repoId }: { repoId: string }) {
   }
 
   if (files.length === 0) {
-    return <div className="text-center py-32 text-slate-500 font-mono text-sm">No supported source files found in this repository.</div>;
+    return <div className="text-center py-32 text-[#7890aa] font-mono text-sm">No supported source files found in this repository.</div>;
   }
 
   return (
-    <div className="rounded-xl border border-white/5 overflow-hidden bg-[#0e1416]">
+    <div className="rounded-xl border border-[#d8dce3] overflow-hidden bg-[#f5f5f6]">
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className="border-b border-white/5 bg-[#12181a]">
+            <tr className="border-b border-[#d8dce3] bg-[#f8f8f9]">
               <th className="text-left">
-                <button onClick={() => toggleSort("filepath")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-slate-400 hover:text-teal-300 transition">
+                <button onClick={() => toggleSort("filepath")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-[#637895] hover:text-[#6c3478] transition">
                   File Path {sortIcon("filepath")}
                 </button>
               </th>
               <th className="text-right">
-                <button onClick={() => toggleSort("centrality_score")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-slate-400 hover:text-teal-300 transition ml-auto">
+                <button onClick={() => toggleSort("centrality_score")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-[#637895] hover:text-[#6c3478] transition ml-auto">
                   Centrality {sortIcon("centrality_score")}
                 </button>
               </th>
               <th className="text-right">
-                <button onClick={() => toggleSort("in_degree")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-slate-400 hover:text-teal-300 transition ml-auto">
+                <button onClick={() => toggleSort("in_degree")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-[#637895] hover:text-[#6c3478] transition ml-auto">
                   Files Depending On This {sortIcon("in_degree")}
                 </button>
               </th>
               <th className="text-right">
-                <button onClick={() => toggleSort("out_degree")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-slate-400 hover:text-teal-300 transition ml-auto">
+                <button onClick={() => toggleSort("out_degree")} className="flex items-center gap-1.5 px-4 py-3 text-xs font-mono uppercase tracking-wider text-[#637895] hover:text-[#6c3478] transition ml-auto">
                   Files This Depends On {sortIcon("out_degree")}
                 </button>
               </th>
@@ -533,23 +493,23 @@ function FilesTab({ repoId }: { repoId: string }) {
           </thead>
           <tbody>
             {sorted.map((f) => (
-              <tr key={f.id} className="border-b border-white/5 last:border-0 hover:bg-[#131a1c] transition">
-                <td className="px-4 py-3 font-mono text-sm text-slate-200">
+              <tr key={f.id} className="border-b border-[#d8dce3] last:border-0 hover:bg-[#131a1c] transition">
+                <td className="px-4 py-3 font-mono text-sm text-[#263b59]">
                   <div className="flex items-center gap-2.5">
-                    <FileCode2 className="w-4 h-4 text-slate-600 shrink-0" />
+                    <FileCode2 className="w-4 h-4 text-[#8ea1b8] shrink-0" />
                     <span className="truncate">{f.filepath}</span>
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right">
                   <div className="flex items-center justify-end gap-2">
                     <div className="w-16 h-1.5 rounded-full bg-white/5 overflow-hidden">
-                      <div className="h-full bg-teal-400 rounded-full" style={{ width: `${(f.centrality_score / maxScore) * 100}%` }} />
+                      <div className="h-full bg-[#25d5c2] rounded-full" style={{ width: `${(f.centrality_score / maxScore) * 100}%` }} />
                     </div>
-                    <span className="font-mono text-sm text-teal-300 w-16 text-right">{f.centrality_score.toFixed(4)}</span>
+                    <span className="font-mono text-sm text-[#6c3478] w-16 text-right">{f.centrality_score.toFixed(4)}</span>
                   </div>
                 </td>
-                <td className="px-4 py-3 text-right font-mono text-sm text-slate-300">{f.in_degree}</td>
-                <td className="px-4 py-3 text-right font-mono text-sm text-slate-300">{f.out_degree}</td>
+                <td className="px-4 py-3 text-right font-mono text-sm text-[#496684]">{f.in_degree}</td>
+                <td className="px-4 py-3 text-right font-mono text-sm text-[#496684]">{f.out_degree}</td>
               </tr>
             ))}
           </tbody>
@@ -597,7 +557,7 @@ function OnboardingTab({ repoId }: { repoId: string }) {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-32">
-        <Loader2 className="w-6 h-6 text-teal-400 animate-spin" />
+        <Loader2 className="w-6 h-6 text-[#6c3478] animate-spin" />
       </div>
     );
   }
@@ -605,14 +565,14 @@ function OnboardingTab({ repoId }: { repoId: string }) {
   if (!content && !generating) {
     return (
       <div className="flex flex-col items-center justify-center py-24 gap-5">
-        <BookOpen className="w-10 h-10 text-slate-600" />
-        <p className="text-slate-400 text-sm max-w-md text-center">
+        <BookOpen className="w-10 h-10 text-[#8ea1b8]" />
+        <p className="text-[#637895] text-sm max-w-md text-center">
           No onboarding document has been generated yet. Generate one from the top 15 most central files.
         </p>
         {error && <p className="font-mono text-xs text-rose-400">{error}</p>}
         <button
           onClick={handleGenerate}
-          className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+          className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
         >
           <Sparkles className="w-4 h-4" />
           Generate
@@ -624,8 +584,8 @@ function OnboardingTab({ repoId }: { repoId: string }) {
   if (generating) {
     return (
       <div className="flex flex-col items-center justify-center py-24 gap-4">
-        <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
-        <p className="font-mono text-sm text-slate-400">Generating onboarding document...</p>
+        <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
+        <p className="font-mono text-sm text-[#637895]">Generating onboarding document...</p>
       </div>
     );
   }
@@ -634,11 +594,11 @@ function OnboardingTab({ repoId }: { repoId: string }) {
     <div>
       {error && <p className="font-mono text-xs text-rose-400 mb-4">{error}</p>}
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold text-white">Onboarding Document</h2>
+        <h2 className="text-lg font-semibold text-[#263b59]">Onboarding Document</h2>
         <button
           onClick={handleGenerate}
           disabled={generating}
-          className="px-3 py-1.5 rounded-md border border-white/10 text-slate-300 hover:text-teal-400 hover:border-teal-500/40 text-xs font-mono flex items-center gap-1.5 transition"
+          className="px-3 py-1.5 rounded-md border border-[#c9ced8] text-[#496684] hover:text-[#6c3478] hover:border-[#6c3478]/40 text-xs font-mono flex items-center gap-1.5 transition"
         >
           <Sparkles className="w-3.5 h-3.5" />
           Regenerate
@@ -692,8 +652,8 @@ function ChatTab({ repoId }: { repoId: string }) {
       <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-4 pr-2">
         {messages.length === 0 && !sending && (
           <div className="flex flex-col items-center justify-center h-full text-center gap-3">
-            <MessageSquare className="w-10 h-10 text-slate-600" />
-            <p className="text-slate-400 text-sm max-w-md">
+            <MessageSquare className="w-10 h-10 text-[#8ea1b8]" />
+            <p className="text-[#637895] text-sm max-w-md">
               Ask a question about this repository. Answers are based on semantically similar code chunks found via embedding search.
             </p>
           </div>
@@ -702,8 +662,8 @@ function ChatTab({ repoId }: { repoId: string }) {
           <ChatBubble key={i} msg={msg} />
         ))}
         {sending && (
-          <div className="flex items-center gap-2 text-slate-500 text-sm font-mono">
-            <Loader2 className="w-4 h-4 animate-spin text-teal-400" />
+          <div className="flex items-center gap-2 text-[#7890aa] text-sm font-mono">
+            <Loader2 className="w-4 h-4 animate-spin text-[#6c3478]" />
             Searching code and reasoning...
           </div>
         )}
@@ -716,12 +676,12 @@ function ChatTab({ repoId }: { repoId: string }) {
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask about this codebase..."
           disabled={sending}
-          className="flex-1 px-4 py-3 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
+          className="flex-1 px-4 py-3 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition"
         />
         <button
           type="submit"
           disabled={sending || !input.trim()}
-          className="px-4 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#0b0f10] font-semibold text-sm flex items-center justify-center gap-2 transition"
+          className="px-4 py-3 rounded-lg bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 disabled:cursor-not-allowed text-[#263b59] font-semibold text-sm flex items-center justify-center gap-2 transition"
         >
           <Send className="w-4 h-4" />
         </button>
@@ -737,8 +697,8 @@ function ChatBubble({ msg }: { msg: ChatMessage }) {
       <div
         className={`max-w-[85%] rounded-lg px-4 py-3 ${
           isUser
-            ? "bg-teal-500/10 border border-teal-500/20 text-slate-100"
-            : "bg-[#12181a] border border-white/5 text-slate-200"
+            ? "bg-[#607ba7]/10 border border-[#6c3478]/20 text-[#263b59]"
+            : "bg-[#f8f8f9] border border-[#d8dce3] text-[#263b59]"
         }`}
       >
         {isUser ? (
@@ -757,10 +717,10 @@ function ChatBubble({ msg }: { msg: ChatMessage }) {
 function SourcesList({ sources }: { sources: ChatSource[] }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="mt-3 border-t border-white/5 pt-3">
+    <div className="mt-3 border-t border-[#d8dce3] pt-3">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-teal-400 transition"
+        className="flex items-center gap-1.5 text-xs font-mono text-[#637895] hover:text-[#6c3478] transition"
       >
         {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
         Sources ({sources.length})
@@ -779,20 +739,20 @@ function SourcesList({ sources }: { sources: ChatSource[] }) {
 function SourceItem({ source }: { source: ChatSource }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="rounded-md border border-white/5 bg-[#0e1416] overflow-hidden">
+    <div className="rounded-md border border-[#d8dce3] bg-[#f5f5f6] overflow-hidden">
       <button
         onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[#131a1c] transition"
       >
-        {open ? <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
-        <FileCode2 className="w-3.5 h-3.5 text-teal-400/70 shrink-0" />
-        <span className="font-mono text-xs text-slate-300 truncate flex-1">{source.filepath}</span>
-        <span className="font-mono text-xs text-slate-500 shrink-0">
+        {open ? <ChevronDown className="w-3.5 h-3.5 text-[#7890aa] shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-[#7890aa] shrink-0" />}
+        <FileCode2 className="w-3.5 h-3.5 text-[#6c3478]/70 shrink-0" />
+        <span className="font-mono text-xs text-[#496684] truncate flex-1">{source.filepath}</span>
+        <span className="font-mono text-xs text-[#7890aa] shrink-0">
           {source.name ? `${source.name} ` : ""}L{source.startLine}-{source.endLine}
         </span>
       </button>
       {open && (
-        <pre className="px-3 py-2 overflow-x-auto text-xs font-mono text-slate-300 bg-[#0a0e0f] border-t border-white/5 max-h-64 overflow-y-auto">
+        <pre className="px-3 py-2 overflow-x-auto text-xs font-mono text-[#496684] bg-[#e4e5e9] border-t border-[#d8dce3] max-h-64 overflow-y-auto">
           {source.code}
         </pre>
       )}
@@ -804,43 +764,43 @@ function SourceItem({ source }: { source: ChatSource }) {
 function MarkdownRenderer({ content }: { content: string }) {
   const blocks = parseMarkdown(content);
   return (
-    <div className="space-y-3 text-slate-300">
+    <div className="space-y-3 text-[#496684]">
       {blocks.map((block, i) => {
         switch (block.type) {
           case "h1":
-            return <h1 key={i} className="text-2xl font-semibold text-white mt-6 mb-2">{renderInline(block.text)}</h1>;
+            return <h1 key={i} className="text-2xl font-semibold text-[#263b59] mt-6 mb-2">{renderInline(block.text)}</h1>;
           case "h2":
-            return <h2 key={i} className="text-xl font-semibold text-white mt-5 mb-2">{renderInline(block.text)}</h2>;
+            return <h2 key={i} className="text-xl font-semibold text-[#263b59] mt-5 mb-2">{renderInline(block.text)}</h2>;
           case "h3":
-            return <h3 key={i} className="text-lg font-semibold text-teal-300 mt-4 mb-1.5">{renderInline(block.text)}</h3>;
+            return <h3 key={i} className="text-lg font-semibold text-[#6c3478] mt-4 mb-1.5">{renderInline(block.text)}</h3>;
           case "h4":
-            return <h4 key={i} className="text-base font-semibold text-white mt-3 mb-1">{renderInline(block.text)}</h4>;
+            return <h4 key={i} className="text-base font-semibold text-[#263b59] mt-3 mb-1">{renderInline(block.text)}</h4>;
           case "ul":
             return (
-              <ul key={i} className="list-disc list-inside space-y-1 text-sm text-slate-300 ml-2">
+              <ul key={i} className="list-disc list-inside space-y-1 text-sm text-[#496684] ml-2">
                 {block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}
               </ul>
             );
           case "ol":
             return (
-              <ol key={i} className="list-decimal list-inside space-y-1 text-sm text-slate-300 ml-2">
+              <ol key={i} className="list-decimal list-inside space-y-1 text-sm text-[#496684] ml-2">
                 {block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}
               </ol>
             );
           case "code":
             return (
-              <pre key={i} className="px-4 py-3 rounded-lg bg-[#0a0e0f] border border-white/5 overflow-x-auto text-xs font-mono text-slate-300">
+              <pre key={i} className="px-4 py-3 rounded-lg bg-[#e4e5e9] border border-[#d8dce3] overflow-x-auto text-xs font-mono text-[#496684]">
                 {block.text}
               </pre>
             );
           case "table":
             return (
-              <div key={i} className="overflow-x-auto rounded-lg border border-white/10">
+              <div key={i} className="overflow-x-auto rounded-lg border border-[#c9ced8]">
                 <table className="w-full text-sm text-left border-collapse">
                   <thead>
                     <tr className="bg-white/5">
                       {block.headers.map((h, hi) => (
-                        <th key={hi} className="px-3 py-2 font-semibold text-white border-b border-white/10 whitespace-nowrap">
+                        <th key={hi} className="px-3 py-2 font-semibold text-[#263b59] border-b border-[#c9ced8] whitespace-nowrap">
                           {renderInline(h)}
                         </th>
                       ))}
@@ -848,9 +808,9 @@ function MarkdownRenderer({ content }: { content: string }) {
                   </thead>
                   <tbody>
                     {block.rows.map((row, ri) => (
-                      <tr key={ri} className="border-b border-white/5 last:border-0">
+                      <tr key={ri} className="border-b border-[#d8dce3] last:border-0">
                         {row.map((cell, ci) => (
-                          <td key={ci} className="px-3 py-2 align-top text-slate-300">{renderInline(cell)}</td>
+                          <td key={ci} className="px-3 py-2 align-top text-[#496684]">{renderInline(cell)}</td>
                         ))}
                       </tr>
                     ))}
@@ -982,11 +942,11 @@ function renderInline(text: string): React.ReactNode {
     }
     if (codeIdx !== -1 && (boldIdx === -1 || codeIdx < boldIdx)) {
       parts.push(remaining.slice(0, codeIdx));
-      parts.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-[#0a0e0f] border border-white/10 text-teal-300 font-mono text-xs">{codeMatch![1]}</code>);
+      parts.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-[#e4e5e9] border border-[#c9ced8] text-[#6c3478] font-mono text-xs">{codeMatch![1]}</code>);
       remaining = remaining.slice(codeIdx + codeMatch![0].length);
     } else {
       parts.push(remaining.slice(0, boldIdx));
-      parts.push(<strong key={key++} className="font-semibold text-white">{boldMatch![1]}</strong>);
+      parts.push(<strong key={key++} className="font-semibold text-[#263b59]">{boldMatch![1]}</strong>);
       remaining = remaining.slice(boldIdx + boldMatch![0].length);
     }
   }

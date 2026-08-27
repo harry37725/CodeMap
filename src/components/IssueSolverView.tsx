@@ -247,13 +247,13 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f10] text-slate-200 flex flex-col">
-      <header className="border-b border-white/5">
+    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
+      <header className="border-b border-[#d8dce3]">
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-teal-400" />
-          <span className="font-mono text-lg font-semibold tracking-tight text-white">CodeMap</span>
-          <span className="text-sm text-slate-500 font-mono ml-2">/ Solve an Issue</span>
-          <button onClick={onHome} className="ml-auto flex items-center gap-1.5 text-sm text-slate-400 hover:text-teal-400 transition font-mono">
+          <Network className="w-6 h-6 text-[#6c3478]" />
+          <span className="font-mono text-lg font-semibold tracking-tight text-[#263b59]">CodeMap</span>
+          <span className="text-sm text-[#7890aa] font-mono ml-2">/ Solve an Issue</span>
+          <button onClick={onHome} className="ml-auto flex items-center gap-1.5 text-sm text-[#637895] hover:text-[#6c3478] transition font-mono">
             <ChevronLeft className="w-4 h-4" />
             Back to home
           </button>
@@ -278,30 +278,30 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {(stage === "input" || stage === "analyzing") && (
           <div className="space-y-6">
             <div className="text-center">
-              <h1 className="text-3xl font-semibold tracking-tight text-white mb-3">
-                Solve an <span className="text-teal-400">Issue</span>
+              <h1 className="text-3xl font-semibold tracking-tight text-[#263b59] mb-3">
+                Solve an <span className="text-[#6c3478]">Issue</span>
               </h1>
-              <p className="text-slate-400 text-base max-w-xl mx-auto">
+              <p className="text-[#637895] text-base max-w-xl mx-auto">
                 Paste a GitHub repo URL. CodeMap will analyze the codebase, locate the files behind your issue, propose a fix, and open a pull request — all with your approval at every step.
               </p>
             </div>
 
             <form onSubmit={handleAnalyze} className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
-                <Github className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
+                <Github className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7890aa]" />
                 <input
                   type="url"
                   value={repoUrl}
                   onChange={(e) => setRepoUrl(e.target.value)}
                   placeholder="https://github.com/owner/repo"
                   disabled={stage === "analyzing"}
-                  className="w-full pl-11 pr-4 py-3.5 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
+                  className="w-full pl-11 pr-4 py-3.5 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition"
                 />
               </div>
               <button
                 type="submit"
                 disabled={stage === "analyzing" || !repoUrl.trim()}
-                className="px-6 py-3.5 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#0b0f10] font-semibold text-sm flex items-center justify-center gap-2 transition"
+                className="px-6 py-3.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 disabled:cursor-not-allowed text-[#263b59] font-semibold text-sm flex items-center justify-center gap-2 transition"
               >
                 {stage === "analyzing" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                 {stage === "analyzing" ? "Analyzing..." : "Analyze"}
@@ -316,12 +316,12 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                     <div key={step} className="flex items-center gap-3">
                       <div className="w-6 h-6 flex items-center justify-center shrink-0">
                         {isLoading ? (
-                          <Loader2 className="w-5 h-5 text-teal-400 animate-spin" />
+                          <Loader2 className="w-5 h-5 text-[#6c3478] animate-spin" />
                         ) : (
-                          <div className="w-2.5 h-2.5 rounded-full border border-slate-600" />
+                          <div className="w-2.5 h-2.5 rounded-full border border-[#9aaabd]" />
                         )}
                       </div>
-                      <span className="font-mono text-sm text-slate-500">{step}</span>
+                      <span className="font-mono text-sm text-[#7890aa]">{step}</span>
                     </div>
                   );
                 })}
@@ -333,27 +333,27 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {/* ─── Stage 2: Issue input ─── */}
         {stage === "issue" && (
           <div className="space-y-6">
-            <div className="flex items-center gap-2 text-slate-400 text-sm">
+            <div className="flex items-center gap-2 text-[#637895] text-sm">
               <Github className="w-4 h-4" />
               <span className="font-mono">{shortUrl(repoUrl)}</span>
               <span className="text-emerald-400 text-xs px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/15 font-mono">analyzed</span>
             </div>
 
             <div>
-              <h2 className="text-xl font-semibold text-white mb-2">Describe the Issue</h2>
-              <p className="text-slate-400 text-sm mb-4">Provide a GitHub issue number or describe the problem in your own words.</p>
+              <h2 className="text-xl font-semibold text-[#263b59] mb-2">Describe the Issue</h2>
+              <p className="text-[#637895] text-sm mb-4">Provide a GitHub issue number or describe the problem in your own words.</p>
             </div>
 
             <div className="flex gap-2 mb-4">
               <button
                 onClick={() => setIssueMode("text")}
-                className={`px-4 py-2 rounded-lg text-sm font-mono transition ${issueMode === "text" ? "bg-teal-500/15 text-teal-400 border border-teal-500/30" : "bg-[#12181a] text-slate-400 border border-white/5"}`}
+                className={`px-4 py-2 rounded-lg text-sm font-mono transition ${issueMode === "text" ? "bg-[#607ba7]/15 text-[#6c3478] border border-[#6c3478]/30" : "bg-[#f8f8f9] text-[#637895] border border-[#d8dce3]"}`}
               >
                 Free Text
               </button>
               <button
                 onClick={() => setIssueMode("number")}
-                className={`px-4 py-2 rounded-lg text-sm font-mono transition ${issueMode === "number" ? "bg-teal-500/15 text-teal-400 border border-teal-500/30" : "bg-[#12181a] text-slate-400 border border-white/5"}`}
+                className={`px-4 py-2 rounded-lg text-sm font-mono transition ${issueMode === "number" ? "bg-[#607ba7]/15 text-[#6c3478] border border-[#6c3478]/30" : "bg-[#f8f8f9] text-[#637895] border border-[#d8dce3]"}`}
               >
                 Issue Number
               </button>
@@ -365,7 +365,7 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 onChange={(e) => setIssueText(e.target.value)}
                 placeholder="Describe the issue: what's wrong, what you expected, steps to reproduce..."
                 rows={6}
-                className="w-full px-4 py-3 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition resize-none"
+                className="w-full px-4 py-3 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition resize-none"
               />
             ) : (
               <input
@@ -373,14 +373,14 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 value={issueNumber}
                 onChange={(e) => setIssueNumber(e.target.value)}
                 placeholder="e.g. 42"
-                className="w-full px-4 py-3 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
+                className="w-full px-4 py-3 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition"
               />
             )}
 
             <button
               onClick={handleSubmitIssue}
               disabled={submitting || (issueMode === "text" ? !issueText.trim() : !issueNumber.trim())}
-              className="px-6 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+              className="px-6 py-3 rounded-lg bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 disabled:cursor-not-allowed text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
               {submitting ? "Locating..." : "Locate & Explain"}
@@ -388,8 +388,8 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
 
             {submitting && (
               <div className="flex flex-col items-center justify-center py-12 gap-4">
-                <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
-                <p className="font-mono text-sm text-slate-400">Searching the codebase graph for relevant files...</p>
+                <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
+                <p className="font-mono text-sm text-[#637895]">Searching the codebase graph for relevant files...</p>
               </div>
             )}
           </div>
@@ -398,14 +398,14 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {/* ─── Stage 3 result: Locate & Explain ─── */}
         {stage === "locate_result" && analysis && (
           <div className="space-y-6">
-            <div className="flex items-center gap-2 text-slate-400 text-sm">
+            <div className="flex items-center gap-2 text-[#637895] text-sm">
               <Github className="w-4 h-4" />
               <span className="font-mono">{shortUrl(repoUrl)}</span>
             </div>
 
             <div>
-              <h2 className="text-xl font-semibold text-white mb-2 flex items-center gap-2">
-                <FileCode2 className="w-5 h-5 text-teal-400" />
+              <h2 className="text-xl font-semibold text-[#263b59] mb-2 flex items-center gap-2">
+                <FileCode2 className="w-5 h-5 text-[#6c3478]" />
                 Implicated Files & Root Cause
               </h2>
             </div>
@@ -414,11 +414,11 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
             {analysis.implicated_files && analysis.implicated_files.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {analysis.implicated_files.map((f, i) => (
-                  <div key={i} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#12181a] border border-white/10 text-xs font-mono text-slate-300">
-                    <FileCode2 className="w-3.5 h-3.5 text-teal-400/70" />
+                  <div key={i} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-xs font-mono text-[#496684]">
+                    <FileCode2 className="w-3.5 h-3.5 text-[#6c3478]/70" />
                     {f.filepath}
-                    {f.name && <span className="text-slate-500">·{f.name}</span>}
-                    <span className="text-slate-500">L{f.start_line}-{f.end_line}</span>
+                    {f.name && <span className="text-[#7890aa]">·{f.name}</span>}
+                    <span className="text-[#7890aa]">L{f.start_line}-{f.end_line}</span>
                   </div>
                 ))}
               </div>
@@ -426,38 +426,38 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
 
             {/* Graph context */}
             {analysis.graph_context && analysis.graph_context.length > 0 && (
-              <div className="rounded-lg border border-white/5 bg-[#0e1416] overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-white/5 bg-[#12181a]">
-                  <span className="text-xs font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <div className="rounded-lg border border-[#d8dce3] bg-[#f5f5f6] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#d8dce3] bg-[#f8f8f9]">
+                  <span className="text-xs font-mono uppercase tracking-wider text-[#637895] flex items-center gap-1.5">
                     <Network className="w-3.5 h-3.5" />
                     Dependency Graph Context
                   </span>
                 </div>
-                <pre className="px-4 py-3 overflow-x-auto text-xs font-mono text-slate-400 whitespace-pre-wrap">{analysis.graph_context.join("\n\n")}</pre>
+                <pre className="px-4 py-3 overflow-x-auto text-xs font-mono text-[#637895] whitespace-pre-wrap">{analysis.graph_context.join("\n\n")}</pre>
               </div>
             )}
 
             {/* Explanation */}
-            <div className="rounded-lg border border-white/5 bg-[#0e1416] p-5">
+            <div className="rounded-lg border border-[#d8dce3] bg-[#f5f5f6] p-5">
               <div className="prose-invert max-w-none">
                 <SimpleMarkdown content={analysis.explanation} />
               </div>
             </div>
 
             {/* Approval gate */}
-            <div className="rounded-lg border border-teal-500/20 bg-teal-500/5 p-5">
-              <p className="text-sm text-slate-300 mb-4">Does this look like the right area? Confirm to generate a fix, or go back and refine the issue description.</p>
+            <div className="rounded-lg border border-[#6c3478]/20 bg-[#607ba7]/5 p-5">
+              <p className="text-sm text-[#496684] mb-4">Does this look like the right area? Confirm to generate a fix, or go back and refine the issue description.</p>
               <div className="flex gap-3">
                 <button
                   onClick={handleConfirmLocation}
-                  className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+                  className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
                 >
                   <Check className="w-4 h-4" />
                   Yes, generate a fix
                 </button>
                 <button
                   onClick={() => { setStage("issue"); setSessionId(null); }}
-                  className="px-5 py-2.5 rounded-lg border border-white/10 text-slate-300 hover:text-teal-400 hover:border-teal-500/40 text-sm font-mono flex items-center gap-2 transition"
+                  className="px-5 py-2.5 rounded-lg border border-[#c9ced8] text-[#496684] hover:text-[#6c3478] hover:border-[#6c3478]/40 text-sm font-mono flex items-center gap-2 transition"
                 >
                   <X className="w-4 h-4" />
                   No, refine issue
@@ -470,8 +470,8 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {/* ─── Stage 4: Proposing fix ─── */}
         {stage === "proposing" && (
           <div className="flex flex-col items-center justify-center py-24 gap-4">
-            <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
-            <p className="font-mono text-sm text-slate-400">Generating a patch...</p>
+            <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
+            <p className="font-mono text-sm text-[#637895]">Generating a patch...</p>
           </div>
         )}
 
@@ -479,26 +479,26 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {stage === "fix_result" && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold text-white mb-2 flex items-center gap-2">
-                <Wrench className="w-5 h-5 text-teal-400" />
+              <h2 className="text-xl font-semibold text-[#263b59] mb-2 flex items-center gap-2">
+                <Wrench className="w-5 h-5 text-[#6c3478]" />
                 Proposed Fix
               </h2>
             </div>
 
             {/* Diff viewer */}
             {diff && (
-              <div className="rounded-lg border border-white/5 bg-[#0e1416] overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-white/5 bg-[#12181a]">
-                  <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Unified Diff</span>
+              <div className="rounded-lg border border-[#d8dce3] bg-[#f5f5f6] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#d8dce3] bg-[#f8f8f9]">
+                  <span className="text-xs font-mono uppercase tracking-wider text-[#637895]">Unified Diff</span>
                 </div>
                 <pre className="px-4 py-3 overflow-x-auto text-xs font-mono leading-relaxed">
                   {diff.split("\n").map((line, i) => {
-                    let color = "text-slate-300";
+                    let color = "text-[#496684]";
                     let bg = "";
                     if (line.startsWith("+") && !line.startsWith("+++")) { color = "text-emerald-400"; bg = "bg-emerald-500/5"; }
                     else if (line.startsWith("-") && !line.startsWith("---")) { color = "text-rose-400"; bg = "bg-rose-500/5"; }
                     else if (line.startsWith("@@")) { color = "text-sky-400"; }
-                    else if (line.startsWith("---") || line.startsWith("+++")) { color = "text-slate-500"; }
+                    else if (line.startsWith("---") || line.startsWith("+++")) { color = "text-[#7890aa]"; }
                     return <div key={i} className={`${color} ${bg} px-2`}>{line || " "}</div>;
                   })}
                 </pre>
@@ -507,12 +507,12 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
 
             {/* Reasoning */}
             {reasoning && (
-              <div className="rounded-lg border border-white/5 bg-[#0e1416] p-5">
-                <h3 className="text-sm font-semibold text-white mb-2 flex items-center gap-1.5">
-                  <Wrench className="w-3.5 h-3.5 text-teal-400" />
+              <div className="rounded-lg border border-[#d8dce3] bg-[#f5f5f6] p-5">
+                <h3 className="text-sm font-semibold text-[#263b59] mb-2 flex items-center gap-1.5">
+                  <Wrench className="w-3.5 h-3.5 text-[#6c3478]" />
                   Reasoning
                 </h3>
-                <div className="text-sm text-slate-300 leading-relaxed">
+                <div className="text-sm text-[#496684] leading-relaxed">
                   <SimpleMarkdown content={reasoning} />
                 </div>
               </div>
@@ -533,12 +533,12 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 onChange={(e) => setFeedback(e.target.value)}
                 placeholder="Request changes — describe what should be different..."
                 rows={3}
-                className="w-full px-4 py-3 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition resize-none"
+                className="w-full px-4 py-3 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition resize-none"
               />
               <div className="flex flex-wrap gap-3">
                 <button
                   onClick={handleApproveFix}
-                  className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+                  className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
                 >
                   <Check className="w-4 h-4" />
                   Approve Fix
@@ -546,7 +546,7 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 <button
                   onClick={handleRequestChanges}
                   disabled={!feedback.trim()}
-                  className="px-5 py-2.5 rounded-lg border border-white/10 text-slate-300 hover:text-teal-400 hover:border-teal-500/40 disabled:opacity-40 text-sm font-mono flex items-center gap-2 transition"
+                  className="px-5 py-2.5 rounded-lg border border-[#c9ced8] text-[#496684] hover:text-[#6c3478] hover:border-[#6c3478]/40 disabled:opacity-40 text-sm font-mono flex items-center gap-2 transition"
                 >
                   <RefreshCw className="w-4 h-4" />
                   Request Changes
@@ -560,17 +560,17 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {(stage === "forking" || stage === "fork_result") && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold text-white mb-2 flex items-center gap-2">
-                <GitBranch className="w-5 h-5 text-teal-400" />
+              <h2 className="text-xl font-semibold text-[#263b59] mb-2 flex items-center gap-2">
+                <GitBranch className="w-5 h-5 text-[#6c3478]" />
                 Apply to Fork
               </h2>
-              <p className="text-slate-400 text-sm">Your fix is approved. To push it to GitHub, authorize with a GitHub token that has repo scope.</p>
+              <p className="text-[#637895] text-sm">Your fix is approved. To push it to GitHub, authorize with a GitHub token that has repo scope.</p>
             </div>
 
             {/* GitHub auth */}
             {!githubUser ? (
-              <div className="rounded-lg border border-white/5 bg-[#0e1416] p-5 space-y-4">
-                <div className="flex items-center gap-2 text-slate-300 text-sm">
+              <div className="rounded-lg border border-[#d8dce3] bg-[#f5f5f6] p-5 space-y-4">
+                <div className="flex items-center gap-2 text-[#496684] text-sm">
                   <Key className="w-4 h-4 text-amber-400" />
                   <span>Enter a GitHub Personal Access Token (repo scope)</span>
                 </div>
@@ -579,17 +579,17 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="ghp_..."
-                  className="w-full px-4 py-3 rounded-lg bg-[#12181a] border border-white/10 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-teal-500/60 focus:ring-1 focus:ring-teal-500/30 transition"
+                  className="w-full px-4 py-3 rounded-lg bg-[#f8f8f9] border border-[#c9ced8] text-[#263b59] placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-[#6c3478]/60 focus:ring-1 focus:ring-[#6c3478]/30 transition"
                 />
                 <button
                   onClick={handleGitHubAuth}
                   disabled={!tokenInput.trim()}
-                  className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:opacity-40 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+                  className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
                 >
                   <Lock className="w-4 h-4" />
                   Authenticate
                 </button>
-                <p className="text-xs text-slate-500 font-mono">
+                <p className="text-xs text-[#7890aa] font-mono">
                   The token is used only for this session to fork the repo and push your fix. It is not stored.
                 </p>
               </div>
@@ -603,15 +603,15 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
             {/* Apply to fork */}
             {githubUser && !forkResult && stage === "forking" && (
               <div className="flex flex-col items-center justify-center py-12 gap-4">
-                <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
-                <p className="font-mono text-sm text-slate-400">Forking repo and pushing fix...</p>
+                <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
+                <p className="font-mono text-sm text-[#637895]">Forking repo and pushing fix...</p>
               </div>
             )}
 
             {githubUser && !forkResult && stage === "fork_result" && (
               <button
                 onClick={handleApplyToFork}
-                className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+                className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
               >
                 <GitBranch className="w-4 h-4" />
                 Fork & Push Fix
@@ -630,7 +630,7 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                     href={forkResult.branch_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-teal-400 hover:text-teal-300 text-sm font-mono transition"
+                    className="inline-flex items-center gap-1.5 text-[#6c3478] hover:text-[#6c3478] text-sm font-mono transition"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     View branch on GitHub
@@ -638,11 +638,11 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 </div>
 
                 {/* Stage 5b gate: separate approval for PR */}
-                <div className="rounded-lg border border-teal-500/20 bg-teal-500/5 p-5">
-                  <p className="text-sm text-slate-300 mb-4">The fix is on your fork. Would you like to open a pull request against the upstream repo?</p>
+                <div className="rounded-lg border border-[#6c3478]/20 bg-[#607ba7]/5 p-5">
+                  <p className="text-sm text-[#496684] mb-4">The fix is on your fork. Would you like to open a pull request against the upstream repo?</p>
                   <button
                     onClick={handleOpenPR}
-                    className="px-5 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-[#0b0f10] font-semibold text-sm flex items-center gap-2 transition"
+                    className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] text-[#263b59] font-semibold text-sm flex items-center gap-2 transition"
                   >
                     <GitPullRequest className="w-4 h-4" />
                     Open Pull Request
@@ -656,8 +656,8 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {/* ─── Stage 5b: Opening PR ─── */}
         {stage === "opening_pr" && (
           <div className="flex flex-col items-center justify-center py-12 gap-4">
-            <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
-            <p className="font-mono text-sm text-slate-400">Opening pull request...</p>
+            <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
+            <p className="font-mono text-sm text-[#637895]">Opening pull request...</p>
           </div>
         )}
 
@@ -665,8 +665,8 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
         {stage === "pr_result" && prResult && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold text-white mb-2 flex items-center gap-2">
-                <GitPullRequest className="w-5 h-5 text-teal-400" />
+              <h2 className="text-xl font-semibold text-[#263b59] mb-2 flex items-center gap-2">
+                <GitPullRequest className="w-5 h-5 text-[#6c3478]" />
                 Pull Request Opened
               </h2>
             </div>
@@ -679,7 +679,7 @@ export default function IssueSolverView({ onHome }: { onHome: () => void }) {
                 href={prResult.pr_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-teal-400 hover:text-teal-300 text-sm font-mono transition"
+                className="inline-flex items-center gap-1.5 text-[#6c3478] hover:text-[#6c3478] text-sm font-mono transition"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 View PR on GitHub
@@ -721,10 +721,10 @@ function StageIndicator({ stage }: { stage: Stage }) {
           <div
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono transition ${
               i < currentIdx
-                ? "bg-teal-500/15 text-teal-400 border border-teal-500/30"
+                ? "bg-[#607ba7]/15 text-[#6c3478] border border-[#6c3478]/30"
                 : i === currentIdx
-                ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
-                : "bg-[#12181a] text-slate-600 border border-white/5"
+                ? "bg-[#607ba7]/20 text-[#6c3478] border border-[#6c3478]/40"
+                : "bg-[#f8f8f9] text-[#8ea1b8] border border-[#d8dce3]"
             }`}
           >
             {i < currentIdx && <Check className="w-3 h-3" />}
@@ -732,7 +732,7 @@ function StageIndicator({ stage }: { stage: Stage }) {
             {s.label}
           </div>
           {i < stages.length - 1 && (
-            <div className={`w-4 h-px ${i < currentIdx ? "bg-teal-500/30" : "bg-white/5"}`} />
+            <div className={`w-4 h-px ${i < currentIdx ? "bg-[#607ba7]/30" : "bg-white/5"}`} />
           )}
         </div>
       ))}
@@ -744,16 +744,16 @@ function StageIndicator({ stage }: { stage: Stage }) {
 function SimpleMarkdown({ content }: { content: string }) {
   const blocks = parseMd(content);
   return (
-    <div className="space-y-3 text-slate-300">
+    <div className="space-y-3 text-[#496684]">
       {blocks.map((block, i) => {
         switch (block.type) {
-          case "h1": return <h1 key={i} className="text-2xl font-semibold text-white mt-6 mb-2">{block.text}</h1>;
-          case "h2": return <h2 key={i} className="text-xl font-semibold text-white mt-5 mb-2">{block.text}</h2>;
-          case "h3": return <h3 key={i} className="text-lg font-semibold text-teal-300 mt-4 mb-1.5">{block.text}</h3>;
-          case "h4": return <h4 key={i} className="text-base font-semibold text-white mt-3 mb-1">{block.text}</h4>;
-          case "ul": return <ul key={i} className="list-disc list-inside space-y-1 text-sm text-slate-300 ml-2">{block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}</ul>;
-          case "ol": return <ol key={i} className="list-decimal list-inside space-y-1 text-sm text-slate-300 ml-2">{block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}</ol>;
-          case "code": return <pre key={i} className="px-4 py-3 rounded-lg bg-[#0a0e0f] border border-white/5 overflow-x-auto text-xs font-mono text-slate-300">{block.text}</pre>;
+          case "h1": return <h1 key={i} className="text-2xl font-semibold text-[#263b59] mt-6 mb-2">{block.text}</h1>;
+          case "h2": return <h2 key={i} className="text-xl font-semibold text-[#263b59] mt-5 mb-2">{block.text}</h2>;
+          case "h3": return <h3 key={i} className="text-lg font-semibold text-[#6c3478] mt-4 mb-1.5">{block.text}</h3>;
+          case "h4": return <h4 key={i} className="text-base font-semibold text-[#263b59] mt-3 mb-1">{block.text}</h4>;
+          case "ul": return <ul key={i} className="list-disc list-inside space-y-1 text-sm text-[#496684] ml-2">{block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}</ul>;
+          case "ol": return <ol key={i} className="list-decimal list-inside space-y-1 text-sm text-[#496684] ml-2">{block.items!.map((it, j) => <li key={j}>{renderInline(it)}</li>)}</ol>;
+          case "code": return <pre key={i} className="px-4 py-3 rounded-lg bg-[#e4e5e9] border border-[#d8dce3] overflow-x-auto text-xs font-mono text-[#496684]">{block.text}</pre>;
           case "p": default: return <p key={i} className="text-sm leading-relaxed">{renderInline(block.text)}</p>;
         }
       })}
@@ -817,11 +817,11 @@ function renderInline(text: string): React.ReactNode {
     if (boldIdx === -1 && codeIdx === -1) { parts.push(remaining); break; }
     if (codeIdx !== -1 && (boldIdx === -1 || codeIdx < boldIdx)) {
       parts.push(remaining.slice(0, codeIdx));
-      parts.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-[#0a0e0f] border border-white/10 text-teal-300 font-mono text-xs">{codeMatch![1]}</code>);
+      parts.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-[#e4e5e9] border border-[#c9ced8] text-[#6c3478] font-mono text-xs">{codeMatch![1]}</code>);
       remaining = remaining.slice(codeIdx + codeMatch![0].length);
     } else {
       parts.push(remaining.slice(0, boldIdx));
-      parts.push(<strong key={key++} className="font-semibold text-white">{boldMatch![1]}</strong>);
+      parts.push(<strong key={key++} className="font-semibold text-[#263b59]">{boldMatch![1]}</strong>);
       remaining = remaining.slice(boldIdx + boldMatch![0].length);
     }
   }

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Github, Loader2, AlertCircle } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { Github, Loader2, AlertCircle, Key } from "lucide-react";
+import { supabase, saveUserGithubToken, getGitHubUser } from "@/lib/supabase";
 
 interface AuthViewProps {
   onSuccess: () => void;
@@ -13,6 +13,7 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [githubToken, setGithubToken] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,24 +30,60 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
       return;
     }
 
+    // Validate GitHub Token if provided
+    if (githubToken.trim()) {
+      try {
+        await getGitHubUser(githubToken.trim());
+      } catch (err) {
+        setError(`Invalid GitHub Personal Access Token: ${err instanceof Error ? err.message : 'Auth failed'}`);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
+      let activeUser = null;
+
       if (mode === "signup") {
-        const { error: signUpError } = await supabase.auth.signUp({
+        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
           email: email.trim(),
           password: password.trim(),
           options: {
             data: { full_name: fullName.trim() },
           },
         });
+
         if (signUpError) throw signUpError;
+        activeUser = signUpData.user;
+
+        // If session is null (due to email confirmation setting), try immediate sign in
+        if (!signUpData.session) {
+          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+            email: email.trim(),
+            password: password.trim(),
+          });
+          if (!signInError && signInData.user) {
+            activeUser = signInData.user;
+          }
+        }
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
+        const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password: password.trim(),
         });
         if (signInError) throw signInError;
+        activeUser = signInData.user;
       }
+
+      // If a token was entered, save it to the user's account
+      if (activeUser && githubToken.trim()) {
+        try {
+          await saveUserGithubToken(activeUser.id, githubToken.trim());
+        } catch {
+          // Token save fallback
+        }
+      }
+
       onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed");
@@ -110,7 +147,7 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
       </div>
 
       {/* Right Panel - Form */}
-      <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 relative">
+      <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 relative overflow-y-auto">
         {onCancel && (
           <button
             onClick={onCancel}
@@ -120,14 +157,14 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
           </button>
         )}
 
-        <div className="w-full max-w-md space-y-6">
+        <div className="w-full max-w-md space-y-6 my-auto">
           <div>
             <h1 className="text-3xl font-bold text-white tracking-tight mb-2">
               {mode === "signup" ? "Create Account" : "Welcome Back"}
             </h1>
             <p className="text-sm text-[#8ea1b8]">
               {mode === "signup"
-                ? "Get started with your static analysis suite and issue solver workspace."
+                ? "Get started with instant developer access and optional GitHub token configuration."
                 : "Sign in to access your analyses, issue history, and stored tokens."}
             </p>
           </div>
@@ -199,34 +236,30 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
               </div>
             )}
 
+            {/* GitHub Personal Access Token directly on the Auth page */}
+            <div>
+              <label className="block text-xs font-mono text-[#25d5c2] uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                <Key className="w-3.5 h-3.5" />
+                GitHub Personal Access Token <span className="text-[#8ea1b8] normal-case">(Optional, repo scope)</span>
+              </label>
+              <input
+                type="password"
+                value={githubToken}
+                onChange={(e) => setGithubToken(e.target.value)}
+                placeholder="ghp_..."
+                className="w-full px-4 py-3 rounded-xl bg-[#080d12] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-sm focus:outline-none focus:border-[#25d5c2] transition"
+              />
+            </div>
+
             <button
               type="submit"
               disabled={loading}
               className="w-full py-3.5 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-semibold text-sm transition shadow-lg shadow-[#25d5c2]/10 flex items-center justify-center gap-2"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mode === "signup" ? "Create Account" : "Sign In"}
+              {mode === "signup" ? "Create Account & Save Credentials" : "Sign In"}
             </button>
           </form>
-
-          <div className="relative my-6 text-center">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-[#1a2634]" />
-            </div>
-            <span className="relative px-3 bg-[#0c1319] font-mono text-xs text-[#526882] uppercase">
-              OR
-            </span>
-          </div>
-
-          <button
-            onClick={() => {
-              setError("GitHub PAT management is available in Settings after email login.");
-            }}
-            className="w-full py-3 rounded-xl bg-[#080d12] border border-[#1a2634] hover:bg-white/5 text-white font-mono text-xs font-semibold flex items-center justify-center gap-2.5 transition"
-          >
-            <Github className="w-4 h-4" />
-            Sign in with GitHub
-          </button>
 
           <div className="text-center font-mono text-xs text-[#8ea1b8]">
             {mode === "signup" ? (

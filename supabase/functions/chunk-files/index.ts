@@ -8,6 +8,21 @@ const corsHeaders = {
 
 const FALLBACK_BLOCK_SIZE = 50;
 
+// Postgres text/jsonb columns reject NUL bytes (\u0000) and lone UTF-16
+// surrogates outright — this is the source of "unsupported Unicode escape
+// sequence" insert failures. Real-world repos occasionally contain these
+// (minified assets, oddly-encoded files, binary content misdetected as
+// text), so we strip them before a file's content ever reaches the chunker
+// or the DB, rather than letting one bad file fail the whole insert batch.
+function sanitizeText(text: string): string {
+  let cleaned = text.replace(/\u0000/g, "");
+  cleaned = cleaned.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g,
+    ""
+  );
+  return cleaned;
+}
+
 interface FileRow {
   id: string;
   filepath: string;
@@ -112,6 +127,42 @@ function declarationOf(line: string, filepath: string): { name: string; type: "f
   }
 
   return null;
+}
+
+function isIgnoredFile(filepath: string): boolean {
+  const lower = filepath.toLowerCase();
+  const filename = lower.split("/").pop() || "";
+
+  if (
+    filename === "package-lock.json" ||
+    filename === "yarn.lock" ||
+    filename === "pnpm-lock.yaml" ||
+    filename === "bun.lockb" ||
+    filename === "go.sum" ||
+    filename === "cargo.lock" ||
+    filename === "composer.lock"
+  ) {
+    return true;
+  }
+
+  if (filename.endsWith(".min.js") || filename.endsWith(".min.css") || filename.endsWith(".map")) {
+    return true;
+  }
+
+  if (
+    lower.includes("node_modules/") ||
+    lower.includes(".git/") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".gif") ||
+    lower.endsWith(".svg") ||
+    lower.endsWith(".ico")
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 // Languages where indentation defines block scope (Python, Ruby).
@@ -264,13 +315,14 @@ Deno.serve(async (req: Request) => {
       const batch = fileRows.slice(i, i + BATCH);
       const results = await Promise.all(
         batch.map(async (f) => {
+          if (isIgnoredFile(f.filepath)) return [];
           const contentRes = await fetch(rawBase + f.filepath, {
             headers: Deno.env.get("GITHUB_TOKEN")
               ? { Authorization: `Bearer ${Deno.env.get("GITHUB_TOKEN")}` }
               : {},
           });
           if (!contentRes.ok) return [];
-          const content = await contentRes.text();
+          const content = sanitizeText(await contentRes.text());
           const chunks = chunkFile(content, f.filepath);
           return chunks.map((c) => ({ ...c, repo_id: repoId, file_id: f.id }));
         })

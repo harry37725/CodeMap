@@ -115,6 +115,11 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
   const [forkResult, setForkResult] = useState<{ branch_url: string; branch_name: string } | null>(null);
   const [prResult, setPrResult] = useState<{ pr_url: string; pr_number: number } | null>(null);
 
+  // Feedback Chat Threads Collapsible State
+  const [showLocateChat, setShowLocateChat] = useState(true);
+  const [showFixChat, setShowFixChat] = useState(true);
+  const [showPostPRChat, setShowPostPRChat] = useState(true);
+
   // Stage 3 Locate Chat Thread
   const [locateMessages, setLocateMessages] = useState<IssueSolverMessage[]>([]);
   const [locateChatInput, setLocateChatInput] = useState("");
@@ -717,12 +722,21 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       {stage === "locate_result" && analysis && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Left Column: Root Cause & Implicated Modules */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className={showLocateChat ? "lg:col-span-2 space-y-6" : "lg:col-span-3 space-y-6"}>
             <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl p-6 space-y-5">
-              <h2 className="text-xl font-bold font-mono text-white flex items-center gap-2">
-                <FileCode2 className="w-5 h-5 text-[#25d5c2]" />
-                Implicated Modules & Root Cause Analysis
-              </h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold font-mono text-white flex items-center gap-2">
+                  <FileCode2 className="w-5 h-5 text-[#25d5c2]" />
+                  Implicated Modules & Root Cause Analysis
+                </h2>
+                <button
+                  onClick={() => setShowLocateChat((prev) => !prev)}
+                  className="px-3 py-1.5 rounded-xl border border-[#1a2634] text-[#25d5c2] hover:bg-[#25d5c2]/10 font-mono text-xs flex items-center gap-1.5 transition"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  {showLocateChat ? "Hide Chat Panel" : `Open Chat (${locateMessages.length})`}
+                </button>
+              </div>
 
               {/* Implicated File Badges */}
               {analysis.implicated_files && analysis.implicated_files.length > 0 && (
@@ -758,58 +772,60 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
           </div>
 
           {/* Right Column: Locate Chat Box */}
-          <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[520px] overflow-hidden">
-            <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
-              <span className="font-mono text-xs font-bold text-white">Locate Analysis Chat</span>
-            </div>
+          {showLocateChat && (
+            <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[520px] overflow-hidden">
+              <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
+                <span className="font-mono text-xs font-bold text-white">Locate Analysis Chat</span>
+              </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 font-mono text-xs">
-              {locateMessages.length === 0 ? (
-                <p className="text-[#526882] text-center my-auto">
-                  Ask questions about the root cause or specify additional files to inspect.
-                </p>
-              ) : (
-                locateMessages.map((msg) => (
-                  <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[85%] rounded-xl p-3 ${
-                        msg.role === "user"
-                          ? "bg-[#25d5c2]/15 border border-[#25d5c2]/30 text-white"
-                          : "bg-[#080d12] border border-[#1a2634] text-[#8ea1b8]"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 font-mono text-xs">
+                {locateMessages.length === 0 ? (
+                  <p className="text-[#526882] text-center my-auto">
+                    Ask questions about the root cause or specify additional files to inspect.
+                  </p>
+                ) : (
+                  locateMessages.map((msg) => (
+                    <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                      <div
+                        className={`max-w-[85%] rounded-xl p-3 ${
+                          msg.role === "user"
+                            ? "bg-[#25d5c2]/15 border border-[#25d5c2]/30 text-white"
+                            : "bg-[#080d12] border border-[#1a2634] text-[#8ea1b8]"
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap">{msg.content}</p>
+                      </div>
                     </div>
+                  ))
+                )}
+                {sendingLocateChat && (
+                  <div className="flex items-center gap-2 text-[#25d5c2]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Refining issue analysis...
                   </div>
-                ))
-              )}
-              {sendingLocateChat && (
-                <div className="flex items-center gap-2 text-[#25d5c2]">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Refining issue analysis...
-                </div>
-              )}
-            </div>
+                )}
+              </div>
 
-            <form onSubmit={handleSendLocateChat} className="p-3 border-t border-[#1a2634] bg-[#080d12] flex gap-2">
-              <input
-                type="text"
-                value={locateChatInput}
-                onChange={(e) => setLocateChatInput(e.target.value)}
-                placeholder="Ask about this location or point to other files..."
-                disabled={sendingLocateChat}
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-xs focus:outline-none focus:border-[#25d5c2]"
-              />
-              <button
-                type="submit"
-                disabled={sendingLocateChat || !locateChatInput.trim()}
-                className="px-4 py-2.5 rounded-xl bg-[#25d5c2] text-[#080d12] font-mono text-xs font-semibold"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          </div>
+              <form onSubmit={handleSendLocateChat} className="p-3 border-t border-[#1a2634] bg-[#080d12] flex gap-2">
+                <input
+                  type="text"
+                  value={locateChatInput}
+                  onChange={(e) => setLocateChatInput(e.target.value)}
+                  placeholder="Ask about this location or point to other files..."
+                  disabled={sendingLocateChat}
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-xs focus:outline-none focus:border-[#25d5c2]"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingLocateChat || !locateChatInput.trim()}
+                  className="px-4 py-2.5 rounded-xl bg-[#25d5c2] text-[#080d12] font-mono text-xs font-semibold"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
@@ -824,20 +840,29 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               {/* Left Column: Diff & Reasoning */}
-              <div className="space-y-6">
+              <div className={showFixChat ? "space-y-6" : "lg:col-span-2 space-y-6"}>
                 <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl overflow-hidden">
                   <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
                       <Wrench className="w-4 h-4 text-[#25d5c2]" />
                       Proposed Unified Patch
                     </span>
-                    <button
-                      onClick={handleApproveFix}
-                      className="px-4 py-2 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono text-xs font-semibold flex items-center gap-1.5 transition"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Approve Fix
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setShowFixChat((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-xl border border-[#1a2634] text-[#25d5c2] hover:bg-[#25d5c2]/10 font-mono text-xs flex items-center gap-1.5 transition"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        {showFixChat ? "Hide Chat" : `Feedback Chat (${fixMessages.length})`}
+                      </button>
+                      <button
+                        onClick={handleApproveFix}
+                        className="px-4 py-2 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono text-xs font-semibold flex items-center gap-1.5 transition"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Approve Fix
+                      </button>
+                    </div>
                   </div>
 
                   <pre className="p-4 overflow-x-auto text-xs font-mono leading-relaxed bg-[#060a0e] text-[#dce8f5] max-h-[450px]">
@@ -871,70 +896,72 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
               </div>
 
               {/* Right Column: Feedback Chat Thread */}
-              <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[600px] overflow-hidden">
-                <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
-                  <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
-                  <span className="font-mono text-xs font-bold text-white">Fix Feedback Chat</span>
-                </div>
+              {showFixChat && (
+                <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[600px] overflow-hidden">
+                  <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
+                    <span className="font-mono text-xs font-bold text-white">Fix Feedback Chat</span>
+                  </div>
 
-                {/* Messages Thread */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-4 font-mono text-xs">
-                  {fixMessages.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full text-center text-[#526882] space-y-2">
-                      <MessageSquare className="w-8 h-8 text-[#25d5c2]/40" />
-                      <p>Type feedback below to request changes or ask questions about this patch.</p>
-                    </div>
-                  ) : (
-                    fixMessages.map((msg) => {
-                      const isUser = msg.role === "user";
-                      return (
-                        <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
-                          <div
-                            className={`max-w-[85%] rounded-xl p-3.5 ${
-                              isUser
-                                ? "bg-[#25d5c2]/15 border border-[#25d5c2]/30 text-white"
-                                : "bg-[#080d12] border border-[#1a2634] text-[#8ea1b8]"
-                            }`}
-                          >
-                            <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                            {msg.diff_snapshot && (
-                              <div className="mt-2 text-[10px] text-[#25d5c2] font-semibold border-t border-[#1a2634] pt-1">
-                                ✓ Updated diff generated
-                              </div>
-                            )}
+                  {/* Messages Thread */}
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4 font-mono text-xs">
+                    {fixMessages.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center h-full text-center text-[#526882] space-y-2">
+                        <MessageSquare className="w-8 h-8 text-[#25d5c2]/40" />
+                        <p>Type feedback below to request changes or ask questions about this patch.</p>
+                      </div>
+                    ) : (
+                      fixMessages.map((msg) => {
+                        const isUser = msg.role === "user";
+                        return (
+                          <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+                            <div
+                              className={`max-w-[85%] rounded-xl p-3.5 ${
+                                isUser
+                                  ? "bg-[#25d5c2]/15 border border-[#25d5c2]/30 text-white"
+                                  : "bg-[#080d12] border border-[#1a2634] text-[#8ea1b8]"
+                              }`}
+                            >
+                              <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                              {msg.diff_snapshot && (
+                                <div className="mt-2 text-[10px] text-[#25d5c2] font-semibold border-t border-[#1a2634] pt-1">
+                                  ✓ Updated diff generated
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
-                  {sendingChat && (
-                    <div className="flex items-center gap-2 text-[#25d5c2] font-mono text-xs">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Generating revised fix...
-                    </div>
-                  )}
-                  <div ref={chatEndRef} />
-                </div>
+                        );
+                      })
+                    )}
+                    {sendingChat && (
+                      <div className="flex items-center gap-2 text-[#25d5c2] font-mono text-xs">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Generating revised fix...
+                      </div>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
 
-                {/* Input form */}
-                <form onSubmit={handleSendFixChat} className="p-3 border-t border-[#1a2634] bg-[#080d12] flex gap-2">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Request changes (e.g. use variable X, handle edge case Y)..."
-                    disabled={sendingChat}
-                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-xs focus:outline-none focus:border-[#25d5c2] transition"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingChat || !chatInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] disabled:opacity-40 text-[#080d12] font-semibold transition"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </form>
-              </div>
+                  {/* Input form */}
+                  <form onSubmit={handleSendFixChat} className="p-3 border-t border-[#1a2634] bg-[#080d12] flex gap-2">
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Request changes (e.g. use variable X, handle edge case Y)..."
+                      disabled={sendingChat}
+                      className="flex-1 px-4 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-xs focus:outline-none focus:border-[#25d5c2] transition"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingChat || !chatInput.trim()}
+                      className="px-4 py-2.5 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] disabled:opacity-40 text-[#080d12] font-semibold transition"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1023,7 +1050,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
               {/* Left Column: PR Status & Comments */}
-              <div className="lg:col-span-2 space-y-6">
+              <div className={showPostPRChat ? "lg:col-span-2 space-y-6" : "lg:col-span-3 space-y-6"}>
                 <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl p-6 space-y-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xl font-bold font-mono text-white flex items-center gap-2">
@@ -1031,6 +1058,13 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
                       Pull Request #{prResult?.pr_number}
                     </h2>
                     <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setShowPostPRChat((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-xl border border-[#1a2634] text-[#25d5c2] hover:bg-[#25d5c2]/10 font-mono text-xs flex items-center gap-1.5 transition"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        {showPostPRChat ? "Hide Chat" : `Revision Chat (${postPRMessages.length})`}
+                      </button>
                       <button
                         onClick={() => sessionId && githubToken && fetchPRActivity(sessionId, githubToken)}
                         className="p-2 rounded-xl border border-[#1a2634] text-[#8ea1b8] hover:text-white transition"
@@ -1091,7 +1125,8 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
               </div>
 
               {/* Right Column: Post-PR Revision Chat */}
-              <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[550px] overflow-hidden">
+              {showPostPRChat && (
+                <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[550px] overflow-hidden">
                 <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
                   <Wrench className="w-4 h-4 text-[#25d5c2]" />
                   <span className="font-mono text-xs font-bold text-white">Post-PR Revision Chat</span>
@@ -1157,6 +1192,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
                   </div>
                 </form>
               </div>
+              )}
             </div>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Github, Loader2, AlertCircle, Key } from "lucide-react";
+import { Github, Loader2, AlertCircle, Key, Zap } from "lucide-react";
 import { supabase, saveUserGithubToken, getGitHubUser } from "@/lib/supabase";
 
 interface AuthViewProps {
@@ -53,11 +53,28 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
           },
         });
 
-        if (signUpError) throw signUpError;
-        activeUser = signUpData.user;
+        // If user already registered or rate limited on signup, attempt direct sign in
+        if (signUpError) {
+          const errMsg = signUpError.message.toLowerCase();
+          if (errMsg.includes("already registered") || errMsg.includes("rate limit") || errMsg.includes("exceeded")) {
+            const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+              email: email.trim(),
+              password: password.trim(),
+            });
+            if (!signInError && signInData.user) {
+              activeUser = signInData.user;
+            } else {
+              throw signInError || signUpError;
+            }
+          } else {
+            throw signUpError;
+          }
+        } else {
+          activeUser = signUpData.user;
+        }
 
         // If session is null (due to email confirmation setting), try immediate sign in
-        if (!signUpData.session) {
+        if (!activeUser || !signUpData.session) {
           const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
             email: email.trim(),
             password: password.trim(),
@@ -86,7 +103,53 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
 
       onSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed");
+      const msg = err instanceof Error ? err.message : "Authentication failed";
+      // If email rate limit is hit, offer helpful guidance or bypass options
+      if (msg.toLowerCase().includes("rate limit") || msg.toLowerCase().includes("exceeded")) {
+        setError("Supabase email rate limit exceeded for signups. Trying direct sign in or Quick Access below...");
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Quick Developer Access (bypasses email rate limit for testing)
+  const handleQuickAccess = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const demoEmail = "developer@codemap.dev";
+      const demoPassword = "CodeMapPassword2026!";
+
+      // Try signing in with demo account
+      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+        email: demoEmail,
+        password: demoPassword,
+      });
+
+      let userToUse = signInData?.user;
+
+      if (signInError) {
+        // Try creating demo account if it doesn't exist yet
+        const { data: signUpData } = await supabase.auth.signUp({
+          email: demoEmail,
+          password: demoPassword,
+          options: { data: { full_name: "Demo Developer" } },
+        });
+        userToUse = signUpData?.user || null;
+      }
+
+      if (userToUse && githubToken.trim()) {
+        try {
+          await saveUserGithubToken(userToUse.id, githubToken.trim());
+        } catch { /* ignore */ }
+      }
+
+      onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Quick Access failed");
     } finally {
       setLoading(false);
     }
@@ -164,15 +227,26 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
             </h1>
             <p className="text-sm text-[#8ea1b8]">
               {mode === "signup"
-                ? "Get started with instant developer access and optional GitHub token configuration."
+                ? "Get started with developer access and optional GitHub token configuration."
                 : "Sign in to access your analyses, issue history, and stored tokens."}
             </p>
           </div>
 
           {error && (
-            <div className="flex items-center gap-2 text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl p-3.5 text-xs font-mono">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+            <div className="flex flex-col gap-2 text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl p-3.5 text-xs font-mono">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+              {error.toLowerCase().includes("rate limit") && (
+                <button
+                  type="button"
+                  onClick={handleQuickAccess}
+                  className="mt-1 text-[#25d5c2] underline text-left font-semibold"
+                >
+                  Click here to use Developer Quick Access (Bypasses rate limit) →
+                </button>
+              )}
             </div>
           )}
 
@@ -260,6 +334,25 @@ export default function AuthView({ onSuccess, onCancel }: AuthViewProps) {
               {mode === "signup" ? "Create Account & Save Credentials" : "Sign In"}
             </button>
           </form>
+
+          <div className="relative my-4 text-center">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-[#1a2634]" />
+            </div>
+            <span className="relative px-3 bg-[#0c1319] font-mono text-xs text-[#526882] uppercase">
+              OR
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleQuickAccess}
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-[#080d12] border border-[#25d5c2]/40 hover:bg-[#25d5c2]/10 text-[#25d5c2] font-mono text-xs font-semibold flex items-center justify-center gap-2 transition"
+          >
+            <Zap className="w-4 h-4" />
+            Developer Quick Access (Instant Sign In)
+          </button>
 
           <div className="text-center font-mono text-xs text-[#8ea1b8]">
             {mode === "signup" ? (

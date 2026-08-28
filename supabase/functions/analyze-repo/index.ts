@@ -23,6 +23,17 @@ const BLOCKED_DIRS = [
   ".next/", ".nuxt/", ".output/", ".svelte-kit/", ".turbo/", ".vercel/",
 ];
 
+// Auto-generated dependency lock/manifest files. These don't end in ".lock"
+// (they're .json/.yaml/.sum/etc.), so BLOCKED_EXTENSIONS misses them — but
+// they're large, repetitive, and not real source, and were observed winning
+// embedding similarity search over actual application code. Matched by
+// exact basename, case-insensitive.
+const BLOCKED_FILENAMES = [
+  "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+  "composer.lock", "poetry.lock", "pipfile.lock", "go.sum",
+  "mix.lock", "cargo.lock", "yarn.lock", "gemfile.lock",
+];
+
 const MAX_FILES = 2000;
 
 // JS/TS: import X from '...'; import { a } from "..."; import '...';
@@ -70,6 +81,8 @@ function parseGithubUrl(raw: string): { owner: string; repo: string; branch: str
 function isBlocked(path: string): boolean {
   if (BLOCKED_DIRS.some((d) => path.startsWith(d) || path.includes("/" + d))) return true;
   const lower = path.toLowerCase();
+  const basename = lower.split("/").pop() || lower;
+  if (BLOCKED_FILENAMES.includes(basename)) return true;
   return BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 

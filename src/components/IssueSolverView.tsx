@@ -21,10 +21,6 @@ import {
   Send,
   Clock,
   ShieldCheck,
-  CheckCircle2,
-  XCircle,
-  HelpCircle,
-  ChevronRight,
 } from "lucide-react";
 import {
   analyzeRepo,
@@ -111,8 +107,6 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
   // GitHub auth
   const [githubToken, setGithubToken] = useState("");
   const [githubUser, setGithubUser] = useState<string | null>(null);
-  const [tokenInput, setTokenInput] = useState("");
-  const [tokenLoaded, setTokenLoaded] = useState(false);
 
   // Analysis result
   const [analysis, setAnalysis] = useState<IssueSolverSession["analysis"]>(null);
@@ -121,12 +115,17 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
   const [forkResult, setForkResult] = useState<{ branch_url: string; branch_name: string } | null>(null);
   const [prResult, setPrResult] = useState<{ pr_url: string; pr_number: number } | null>(null);
 
-  // Feedback Chat Threads
+  // Stage 3 Locate Chat Thread
+  const [locateMessages, setLocateMessages] = useState<IssueSolverMessage[]>([]);
+  const [locateChatInput, setLocateChatInput] = useState("");
+  const [sendingLocateChat, setSendingLocateChat] = useState(false);
+
+  // Stage 4 Feedback Chat Threads
   const [fixMessages, setFixMessages] = useState<IssueSolverMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
 
-  // Post-PR Activity
+  // Stage 5 Post-PR Activity
   const [prDetails, setPRDetails] = useState<PRDetailsResponse | null>(null);
   const [loadingPRDetails, setLoadingPRDetails] = useState(false);
   const [postPRInput, setPostPRInput] = useState("");
@@ -158,15 +157,12 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
     fetchUserGithubToken(user.id).then((t) => {
       if (t) {
         setGithubToken(t);
-        setTokenInput(t);
         getGitHubUser(t)
           .then((u) => {
             setGithubUser(u.login);
-            setTokenLoaded(true);
           })
           .catch(() => {
-            // Expired or invalid stored token
-            setTokenLoaded(false);
+            // Token expired or invalid
           });
       }
     });
@@ -175,7 +171,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
   // Auto-scroll chat
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [fixMessages, postPRMessages, sendingChat, sendingPostPR]);
+  }, [fixMessages, postPRMessages, locateMessages, sendingChat, sendingPostPR, sendingLocateChat]);
 
   // Resume past session
   const handleResumeSession = async (past: IssueSolverSession) => {
@@ -196,11 +192,13 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       setPrResult({ pr_url: past.pr_url, pr_number: past.pr_number });
     }
 
-    // Load pre-approval chat messages
+    // Load messages per stage
+    const locMsgs = await fetchSolverMessages(past.id, "locate" as any);
+    setLocateMessages(locMsgs);
+
     const preMsgs = await fetchSolverMessages(past.id, "pre_approval");
     setFixMessages(preMsgs);
 
-    // Load post-PR chat messages
     const postMsgs = await fetchSolverMessages(past.id, "post_pr");
     setPostPRMessages(postMsgs);
 
@@ -289,6 +287,43 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
     }
   };
 
+  // ─── Stage 3: Locate Chat Feedback ─────────────────────────────────────
+  const handleSendLocateChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionId || !locateChatInput.trim() || sendingLocateChat) return;
+
+    const userText = locateChatInput.trim();
+    setLocateChatInput("");
+    setError(null);
+    setSendingLocateChat(true);
+
+    try {
+      // 1. Save user message
+      const uMsg = await saveSolverMessage(sessionId, "user", userText, null, "locate" as any, user?.id);
+      setLocateMessages((prev) => [...prev, uMsg]);
+
+      // 2. Re-trigger locate or propose reasoning refinement
+      const updatedAnalysis = await locateIssue(sessionId);
+      if (updatedAnalysis) setAnalysis(updatedAnalysis);
+
+      // 3. Save assistant message
+      const explanationText = updatedAnalysis?.explanation || "I have refined the root cause analysis based on your input.";
+      const aMsg = await saveSolverMessage(
+        sessionId,
+        "assistant",
+        explanationText,
+        null,
+        "locate" as any,
+        user?.id
+      );
+      setLocateMessages((prev) => [...prev, aMsg]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refine locate analysis");
+    } finally {
+      setSendingLocateChat(false);
+    }
+  };
+
   // ─── Stage 3 → 4: Confirm location, propose fix ──────────────────────────
   const handleConfirmLocation = async () => {
     if (!sessionId) return;
@@ -301,7 +336,6 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       setReasoning(result.reasoning);
       setStage("fix_result");
 
-      // Save initial assistant message
       await saveSolverMessage(
         sessionId,
         "assistant",
@@ -329,16 +363,13 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
     setSendingChat(true);
 
     try {
-      // 1. Save user message
       const uMsg = await saveSolverMessage(sessionId, "user", userText, null, "pre_approval", user?.id);
       setFixMessages((prev) => [...prev, uMsg]);
 
-      // 2. Call proposeFix with feedback
       const result = await proposeFix(sessionId, userText);
       setDiff(result.diff);
       setReasoning(result.reasoning);
 
-      // 3. Save assistant message
       const aMsg = await saveSolverMessage(
         sessionId,
         "assistant",
@@ -363,33 +394,24 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       await approveFix(sessionId);
       setStage("forking");
 
-      // Auto-apply if token is stored
       if (githubToken) {
         handleApplyToFork(githubToken);
+      } else {
+        setStage("fork_result");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to approve fix");
     }
   };
 
-  // ─── GitHub Auth ─────────────────────────────────────────────────────────
-  const handleGitHubAuth = async () => {
-    setError(null);
-    if (!tokenInput.trim()) return;
-    try {
-      const u = await getGitHubUser(tokenInput.trim());
-      setGithubToken(tokenInput.trim());
-      setGithubUser(u.login);
-      setTokenLoaded(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "GitHub authentication failed");
-    }
-  };
-
   // ─── Stage 5a: Apply to fork ─────────────────────────────────────────────
   const handleApplyToFork = async (tokenToUse?: string) => {
     const token = tokenToUse || githubToken;
-    if (!sessionId || !token) return;
+    if (!sessionId || !token) {
+      setError("Please configure your GitHub Personal Access Token in Settings or Auth first.");
+      setStage("fork_result");
+      return;
+    }
     setError(null);
     setStage("forking");
 
@@ -399,20 +421,17 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       setStage("fork_result");
       loadHistory();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to apply fix to fork";
-      if (msg.includes("401") || msg.includes("403") || msg.toLowerCase().includes("auth")) {
-        setError("Your GitHub token was rejected or expired. Please enter a fresh token.");
-        setTokenLoaded(false);
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : "Failed to apply fix to fork");
       setStage("fork_result");
     }
   };
 
   // ─── Stage 5b: Open PR ───────────────────────────────────────────────────
   const handleOpenPR = async () => {
-    if (!sessionId || !githubToken) return;
+    if (!sessionId || !githubToken) {
+      setError("GitHub Personal Access Token required to open PR.");
+      return;
+    }
     setError(null);
     setStage("opening_pr");
 
@@ -439,18 +458,14 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
     setSendingPostPR(true);
 
     try {
-      // 1. Save user post-PR message
       const uMsg = await saveSolverMessage(sessionId, "user", userText, null, "post_pr", user?.id);
       setPostPRMessages((prev) => [...prev, uMsg]);
 
-      // 2. Call proposeFix with post-PR review feedback
       const result = await proposeFix(sessionId, userText);
       setDiff(result.diff);
 
-      // 3. Push revision directly to PR branch on GitHub!
       const pushRes = await pushPRRevision(githubToken, sessionId, `fix: CodeMap revision for PR #${prResult?.pr_number || ''}`, result.diff);
 
-      // 4. Save assistant response
       const aMsg = await saveSolverMessage(
         sessionId,
         "assistant",
@@ -461,7 +476,6 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
       );
       setPostPRMessages((prev) => [...prev, aMsg]);
 
-      // 5. Refresh PR activity details
       fetchPRActivity(sessionId, githubToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to process PR revision");
@@ -478,6 +492,16 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to post comment to GitHub");
     }
+  };
+
+  // Jump to stage step on click
+  const handleSelectStage = (key: string) => {
+    if (key === "repo") setStage("input");
+    if (key === "issue") setStage("issue");
+    if (key === "locate" && (analysis || session)) setStage("locate_result");
+    if (key === "fix" && (diff || session)) setStage("fix_result");
+    if (key === "fork" && (forkResult || session)) setStage("fork_result");
+    if (key === "pr" && (prResult || session)) setStage("pr_result");
   };
 
   return (
@@ -511,8 +535,8 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
         </div>
       </div>
 
-      {/* Progress Stage Indicator */}
-      <StageIndicator stage={stage} />
+      {/* Interactive Progress Stage Indicator */}
+      <StageIndicator stage={stage} onSelectStage={handleSelectStage} />
 
       {error && (
         <div className="flex items-center gap-2 text-rose-400 text-xs font-mono bg-rose-500/10 border border-rose-500/20 rounded-xl px-4 py-3">
@@ -575,7 +599,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
             </div>
           </div>
 
-          {/* Past Sessions Sidebar (Feature 1) */}
+          {/* Past Sessions Sidebar */}
           <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl p-5 space-y-4">
             <h3 className="font-mono text-xs font-bold text-[#8ea1b8] uppercase tracking-wider flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#25d5c2]" />
@@ -689,50 +713,107 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
         </div>
       )}
 
-      {/* ─── Stage 3: Locate Result ─── */}
+      {/* ─── Stage 3: Locate Result & Locate Chat Box ─── */}
       {stage === "locate_result" && analysis && (
-        <div className="space-y-6">
-          <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl p-6 space-y-5">
-            <h2 className="text-xl font-bold font-mono text-white flex items-center gap-2">
-              <FileCode2 className="w-5 h-5 text-[#25d5c2]" />
-              Implicated Modules & Root Cause Analysis
-            </h2>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Left Column: Root Cause & Implicated Modules */}
+          <div className="lg:col-span-2 space-y-6">
+            <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl p-6 space-y-5">
+              <h2 className="text-xl font-bold font-mono text-white flex items-center gap-2">
+                <FileCode2 className="w-5 h-5 text-[#25d5c2]" />
+                Implicated Modules & Root Cause Analysis
+              </h2>
 
-            {/* Implicated File Badges */}
-            {analysis.implicated_files && analysis.implicated_files.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {analysis.implicated_files.map((f, i) => (
-                  <span
-                    key={i}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#080d12] border border-[#1a2634] text-xs font-mono text-[#25d5c2]"
-                  >
-                    <FileCode2 className="w-3.5 h-3.5" />
-                    {f.filepath}
-                    <span className="text-[#8ea1b8]">L{f.start_line}-{f.end_line}</span>
-                  </span>
-                ))}
+              {/* Implicated File Badges */}
+              {analysis.implicated_files && analysis.implicated_files.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {analysis.implicated_files.map((f, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#080d12] border border-[#1a2634] text-xs font-mono text-[#25d5c2]"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      {f.filepath}
+                      <span className="text-[#8ea1b8]">L{f.start_line}-{f.end_line}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Explanation Block */}
+              <div className="bg-[#080d12] border border-[#1a2634] rounded-xl p-5 font-mono text-xs leading-relaxed text-[#dce8f5] whitespace-pre-wrap">
+                {analysis.explanation}
               </div>
-            )}
 
-            {/* Explanation Block */}
-            <div className="bg-[#080d12] border border-[#1a2634] rounded-xl p-5 font-mono text-xs leading-relaxed text-[#dce8f5] whitespace-pre-wrap">
-              {analysis.explanation}
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={handleConfirmLocation}
+                  className="px-6 py-3 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono font-semibold text-xs flex items-center gap-2 transition"
+                >
+                  <Check className="w-4 h-4" />
+                  Looks right — Generate Proposed Fix
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Locate Chat Box */}
+          <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[520px] overflow-hidden">
+            <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
+              <span className="font-mono text-xs font-bold text-white">Locate Analysis Chat</span>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 font-mono text-xs">
+              {locateMessages.length === 0 ? (
+                <p className="text-[#526882] text-center my-auto">
+                  Ask questions about the root cause or specify additional files to inspect.
+                </p>
+              ) : (
+                locateMessages.map((msg) => (
+                  <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[85%] rounded-xl p-3 ${
+                        msg.role === "user"
+                          ? "bg-[#25d5c2]/15 border border-[#25d5c2]/30 text-white"
+                          : "bg-[#080d12] border border-[#1a2634] text-[#8ea1b8]"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+              {sendingLocateChat && (
+                <div className="flex items-center gap-2 text-[#25d5c2]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Refining issue analysis...
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSendLocateChat} className="p-3 border-t border-[#1a2634] bg-[#080d12] flex gap-2">
+              <input
+                type="text"
+                value={locateChatInput}
+                onChange={(e) => setLocateChatInput(e.target.value)}
+                placeholder="Ask about this location or point to other files..."
+                disabled={sendingLocateChat}
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white placeholder-slate-600 font-mono text-xs focus:outline-none focus:border-[#25d5c2]"
+              />
               <button
-                onClick={handleConfirmLocation}
-                className="px-6 py-3 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono font-semibold text-xs flex items-center gap-2 transition"
+                type="submit"
+                disabled={sendingLocateChat || !locateChatInput.trim()}
+                className="px-4 py-2.5 rounded-xl bg-[#25d5c2] text-[#080d12] font-mono text-xs font-semibold"
               >
-                <Check className="w-4 h-4" />
-                Looks right — Generate Proposed Fix
+                <Send className="w-3.5 h-3.5" />
               </button>
-            </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* ─── Stage 4: Proposed Fix & Interactive Chat (Feature 2) ─── */}
+      {/* ─── Stage 4: Proposed Fix & Interactive Chat ─── */}
       {(stage === "proposing" || stage === "fix_result") && (
         <div className="space-y-6">
           {stage === "proposing" ? (
@@ -789,7 +870,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
                 )}
               </div>
 
-              {/* Right Column: Feature 2 Feedback Chat Thread */}
+              {/* Right Column: Feedback Chat Thread */}
               <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[600px] overflow-hidden">
                 <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
                   <MessageSquare className="w-4 h-4 text-[#25d5c2]" />
@@ -867,41 +948,37 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
               <GitBranch className="w-5 h-5 text-[#25d5c2]" />
               Apply Fix to Fork
             </h2>
-            {githubUser && (
+            {githubUser ? (
               <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Authenticated as @{githubUser}
               </span>
+            ) : (
+              <span className="text-xs font-mono text-[#8ea1b8]">
+                GitHub token configured via Auth / Settings
+              </span>
             )}
           </div>
-
-          {!githubToken && (
-            <div className="bg-[#080d12] border border-[#1a2634] rounded-xl p-5 space-y-4">
-              <p className="font-mono text-xs text-[#8ea1b8]">
-                Enter a GitHub Personal Access Token (repo scope) to fork and push the approved patch.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="ghp_..."
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#0c1319] border border-[#1a2634] text-white font-mono text-xs focus:outline-none focus:border-[#25d5c2]"
-                />
-                <button
-                  onClick={handleGitHubAuth}
-                  className="px-5 py-2.5 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono text-xs font-semibold"
-                >
-                  Authenticate
-                </button>
-              </div>
-            </div>
-          )}
 
           {stage === "forking" && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <Loader2 className="w-8 h-8 text-[#25d5c2] animate-spin" />
               <p className="font-mono text-xs text-[#8ea1b8]">Forking repository & committing patch files...</p>
+            </div>
+          )}
+
+          {!forkResult && stage === "fork_result" && (
+            <div className="space-y-4">
+              <p className="font-mono text-xs text-[#8ea1b8]">
+                Ready to fork the repository and push your approved patch.
+              </p>
+              <button
+                onClick={() => handleApplyToFork()}
+                className="px-6 py-3.5 rounded-xl bg-[#25d5c2] hover:bg-[#1fc3b1] text-[#080d12] font-mono font-semibold text-xs flex items-center gap-2 transition shadow-lg shadow-[#25d5c2]/10"
+              >
+                <GitBranch className="w-4 h-4" />
+                Fork & Push Approved Patch
+              </button>
             </div>
           )}
 
@@ -935,7 +1012,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
         </div>
       )}
 
-      {/* ─── Stage 5b: PR Result & Post-PR Activity (Feature 3) ─── */}
+      {/* ─── Stage 5b: PR Result & Post-PR Activity ─── */}
       {(stage === "opening_pr" || stage === "pr_result") && (
         <div className="space-y-6">
           {stage === "opening_pr" ? (
@@ -1013,7 +1090,7 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
                 </div>
               </div>
 
-              {/* Right Column: Feature 3 Post-PR Revision Chat */}
+              {/* Right Column: Post-PR Revision Chat */}
               <div className="bg-[#0c1319] border border-[#1a2634] rounded-2xl flex flex-col h-[550px] overflow-hidden">
                 <div className="px-5 py-3 border-b border-[#1a2634] bg-[#080d12] flex items-center gap-2">
                   <Wrench className="w-4 h-4 text-[#25d5c2]" />
@@ -1088,8 +1165,8 @@ export default function IssueSolverView({ user, onHome, onRequireAuth }: IssueSo
   );
 }
 
-// ─── Stage progress indicator ──────────────────────────────────────────────
-function StageIndicator({ stage }: { stage: Stage }) {
+// ─── Interactive Stage progress indicator ──────────────────────────────────
+function StageIndicator({ stage, onSelectStage }: { stage: Stage; onSelectStage?: (key: string) => void }) {
   const stages = [
     { label: "Repo", key: "repo" },
     { label: "Issue", key: "issue" },
@@ -1119,8 +1196,9 @@ function StageIndicator({ stage }: { stage: Stage }) {
     <div className="flex items-center gap-2 flex-wrap">
       {stages.map((s, i) => (
         <div key={s.key} className="flex items-center gap-2">
-          <div
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono transition ${
+          <button
+            onClick={() => onSelectStage?.(s.key)}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono transition cursor-pointer hover:border-[#25d5c2] ${
               i < currentIdx
                 ? "bg-[#25d5c2]/15 text-[#25d5c2] border border-[#25d5c2]/30"
                 : i === currentIdx
@@ -1131,7 +1209,7 @@ function StageIndicator({ stage }: { stage: Stage }) {
             {i < currentIdx && <Check className="w-3 h-3 text-[#25d5c2]" />}
             {i === currentIdx && <Loader2 className="w-3 h-3 animate-spin text-[#25d5c2]" />}
             {s.label}
-          </div>
+          </button>
           {i < stages.length - 1 && (
             <div className={`w-4 h-px ${i < currentIdx ? "bg-[#25d5c2]/30" : "bg-[#1a2634]"}`} />
           )}

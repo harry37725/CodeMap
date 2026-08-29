@@ -114,6 +114,7 @@ Deno.serve(async (req: Request) => {
       const batch = chunkRows.slice(i, i + BATCH_SIZE);
       const inputs = batch.map((c) => c.code.slice(0, MAX_CHUNK_CHARS));
       const embeddings = await embedTexts(inputs, apiKey);
+      console.log(`[embed-chunks] repo=${repoId} batch ${i / BATCH_SIZE + 1}/${Math.ceil(chunkRows.length / BATCH_SIZE)}: got ${embeddings.length} embeddings, dim=${embeddings[0]?.length || "?"}`);
 
       const updates = batch.map((c, idx) => ({
         id: c.id,
@@ -123,17 +124,28 @@ Deno.serve(async (req: Request) => {
         code: c.code,
         start_line: c.start_line,
         end_line: c.end_line,
-        embedding: embeddings[idx],
+        embedding: `[${embeddings[idx].join(",")}]`,
       }));
 
       const { error: updateErr } = await supabase
         .from("chunks")
         .upsert(updates, { onConflict: "id" });
       if (updateErr) {
+        console.error(`[embed-chunks] upsert failed for batch starting at chunk ${i}: ${updateErr.message}`);
         return new Response(JSON.stringify({ error: `Update failed: ${updateErr.message}` }), {
           status: 500,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
+      }
+
+      // Verify the upsert actually stored embeddings (catches silent PostgREST type-cast failures)
+      const { count: verifyCount } = await supabase
+        .from("chunks")
+        .select("id", { count: "exact", head: true })
+        .in("id", batch.map((c) => c.id))
+        .not("embedding", "is", null);
+      if ((verifyCount ?? 0) !== batch.length) {
+        console.error(`[embed-chunks] WARNING: expected ${batch.length} embedded chunks after upsert, found ${verifyCount ?? 0}. Embeddings may not be persisting correctly.`);
       }
       embedded += batch.length;
     }

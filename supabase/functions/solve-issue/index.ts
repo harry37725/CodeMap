@@ -151,6 +151,25 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      // Pre-check: verify the repo has embedded chunks before creating a session.
+      const { count: embeddedCount, error: embErr } = await supabase
+        .from("chunks")
+        .select("id", { count: "exact", head: true })
+        .eq("repo_id", repo_id)
+        .not("embedding", "is", null);
+      if (embErr) {
+        console.error(`[create_session] failed to check embedded chunks for repo_id=${repo_id}: ${embErr.message}`);
+      }
+      if ((embeddedCount ?? 0) === 0) {
+        const msg = `This repository has no embedded code chunks (repo_id: ${repo_id}). The analysis pipeline (analyze → chunk → embed) may not have completed, or the embedding step failed. Please re-analyze the repo and try again.`;
+        console.error(`[create_session] ${msg}`);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      console.log(`[create_session] repo_id=${repo_id} has ${embeddedCount} embedded chunks — proceeding`);
+
       let finalIssueText = issue_text || "";
 
       // If issue_number provided, fetch from GitHub API
@@ -230,8 +249,50 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      // Pre-check: does this repo have embedded chunks at all?
+      const { data: chunkStats, error: chunkStatsErr } = await supabase
+        .from("chunks")
+        .select("id", { count: "exact", head: true })
+        .eq("repo_id", session.repo_id)
+        .is("embedding", null);
+      const { count: embeddedCount } = await supabase
+        .from("chunks")
+        .select("id", { count: "exact", head: true })
+        .eq("repo_id", session.repo_id)
+        .not("embedding", "is", null);
+      console.log(`[locate] session=${sessionId} repo_id=${session.repo_id} issue_text_len=${issueText.length} total_chunks_null_emb=${chunkStats?.count ?? "?"} embedded=${embeddedCount ?? 0}`);
+      if (chunkStatsErr) {
+        console.error(`[locate] chunk stats query failed: ${chunkStatsErr.message}`);
+      }
+      if ((embeddedCount ?? 0) === 0) {
+        const msg = `No embedded code chunks found for this repository (repo_id: ${session.repo_id}). The repo may need to be re-analyzed, or the embedding step may have failed. Run the full analysis pipeline (analyze → build graph → chunk → embed) and try again.`;
+        console.error(`[locate] ${msg}`);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
       // Embed the issue text
-      const issueEmbedding = await embedText(issueText, hfKey);
+      let issueEmbedding: number[];
+      try {
+        issueEmbedding = await embedText(issueText, hfKey);
+      } catch (embErr) {
+        console.error(`[locate] embedText failed for session=${sessionId}: ${embErr.message}`);
+        return new Response(JSON.stringify({ error: `Failed to embed issue text: ${embErr.message}` }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const embNorm = Math.sqrt(issueEmbedding.reduce((a, b) => a + b * b, 0));
+      console.log(`[locate] issue embedding dim=${issueEmbedding.length} norm=${embNorm.toFixed(4)}`);
+      if (embNorm < 0.001) {
+        console.error(`[locate] issue embedding is near-zero — embedding API may have returned an empty vector`);
+        return new Response(JSON.stringify({ error: "Issue text embedding produced a zero vector. The embedding service may be unavailable." }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
       // RAG retrieval: find most relevant code chunks (keep small to stay under TPM)
       const { data: matches, error: matchErr } = await supabase.rpc("match_chunks", {
@@ -241,6 +302,7 @@ Deno.serve(async (req: Request) => {
       });
 
       if (matchErr) {
+        console.error(`[locate] match_chunks RPC failed for repo_id=${session.repo_id}: ${matchErr.message}`);
         return new Response(JSON.stringify({ error: `Search failed: ${matchErr.message}` }), {
           status: 500,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -248,6 +310,15 @@ Deno.serve(async (req: Request) => {
       }
 
       const chunks = (matches || []) as MatchChunk[];
+      console.log(`[locate] match_chunks returned ${chunks.length} chunks for repo_id=${session.repo_id}`);
+      if (chunks.length === 0) {
+        const msg = `Semantic search returned no results despite ${embeddedCount} embedded chunks existing for this repo. This may indicate a vector dimension mismatch or a corrupted embedding index.`;
+        console.error(`[locate] ${msg}`);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
       // Fetch files + edges for graph context
       const { data: files } = await supabase
@@ -261,6 +332,7 @@ Deno.serve(async (req: Request) => {
 
       const fileRows = (files || []) as FileRow[];
       const graphEdges = (edges || []) as GraphEdge[];
+      console.log(`[locate] graph context: ${fileRows.length} files, ${graphEdges.length} edges for repo_id=${session.repo_id}`);
       const fileMap = new Map(fileRows.map((f) => [f.id, f]));
       const maxScore = Math.max(...fileRows.map((f) => f.centrality_score), 0.0001);
 

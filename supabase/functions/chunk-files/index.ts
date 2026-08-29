@@ -7,21 +7,8 @@ const corsHeaders = {
 };
 
 const FALLBACK_BLOCK_SIZE = 50;
-
-// Postgres text/jsonb columns reject NUL bytes (\u0000) and lone UTF-16
-// surrogates outright — this is the source of "unsupported Unicode escape
-// sequence" insert failures. Real-world repos occasionally contain these
-// (minified assets, oddly-encoded files, binary content misdetected as
-// text), so we strip them before a file's content ever reaches the chunker
-// or the DB, rather than letting one bad file fail the whole insert batch.
-function sanitizeText(text: string): string {
-  let cleaned = text.replace(/\u0000/g, "");
-  cleaned = cleaned.replace(
-    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g,
-    ""
-  );
-  return cleaned;
-}
+const SUBCHUNK_THRESHOLD = 1000;
+const SUBCHUNK_OVERLAP_LINES = 8;
 
 interface FileRow {
   id: string;
@@ -129,42 +116,6 @@ function declarationOf(line: string, filepath: string): { name: string; type: "f
   return null;
 }
 
-function isIgnoredFile(filepath: string): boolean {
-  const lower = filepath.toLowerCase();
-  const filename = lower.split("/").pop() || "";
-
-  if (
-    filename === "package-lock.json" ||
-    filename === "yarn.lock" ||
-    filename === "pnpm-lock.yaml" ||
-    filename === "bun.lockb" ||
-    filename === "go.sum" ||
-    filename === "cargo.lock" ||
-    filename === "composer.lock"
-  ) {
-    return true;
-  }
-
-  if (filename.endsWith(".min.js") || filename.endsWith(".min.css") || filename.endsWith(".map")) {
-    return true;
-  }
-
-  if (
-    lower.includes("node_modules/") ||
-    lower.includes(".git/") ||
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".svg") ||
-    lower.endsWith(".ico")
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
 // Languages where indentation defines block scope (Python, Ruby).
 function isIndentBlockLang(filepath: string): boolean {
   const lower = filepath.toLowerCase();
@@ -246,6 +197,98 @@ function chunkFile(content: string, filepath: string): Omit<Chunk, "repo_id" | "
   return out;
 }
 
+// ─── Sub-chunking: split oversized chunks so no inserted chunk exceeds ~1000 chars ─
+
+function findNaturalBoundaries(lines: string[]): number[] {
+  const boundaries: number[] = [];
+  for (let i = 1; i < lines.length - 1; i++) {
+    const line = lines[i];
+    // Blank line separating logical blocks
+    if (line.trim() === "") {
+      boundaries.push(i);
+      continue;
+    }
+    // Nested React hooks, inner arrow functions, nested function declarations, JSX return
+    if (
+      /^\s*(useEffect|useCallback|useMemo|useRef|useState|useReducer)\s*\(/.test(line) ||
+      /^\s*(const|let|var)\s+\w+\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/.test(line) ||
+      /^\s*(?:async\s+)?function\s+\w+/.test(line) ||
+      /^\s*return\s*(?:\(|<)/.test(line)
+    ) {
+      boundaries.push(i);
+    }
+  }
+  return boundaries;
+}
+
+function fixedWindowSplit(lines: string[], threshold: number, overlap: number): { start: number; end: number }[] {
+  const pieces: { start: number; end: number }[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    let j = i + 1;
+    let len = lines[i].length + 1;
+    while (j < lines.length && len + lines[j].length + 1 <= threshold) {
+      len += lines[j].length + 1;
+      j++;
+    }
+    pieces.push({ start: i, end: j });
+    if (j >= lines.length) break;
+    i = j - overlap;
+    if (i <= pieces[pieces.length - 1].start) i = pieces[pieces.length - 1].start + 1;
+  }
+  return pieces;
+}
+
+function buildPiecesFromBoundaries(
+  lines: string[],
+  boundaries: number[],
+  threshold: number
+): { start: number; end: number }[] {
+  const pieces: { start: number; end: number }[] = [];
+  let pieceStart = 0;
+  for (const b of boundaries) {
+    if (b <= pieceStart) continue;
+    if (lines.slice(pieceStart, b).join("\n").length >= threshold) {
+      pieces.push({ start: pieceStart, end: b });
+      pieceStart = b;
+    }
+  }
+  if (pieceStart < lines.length) {
+    pieces.push({ start: pieceStart, end: lines.length });
+  }
+  return pieces;
+}
+
+function subdivideChunk(chunk: Omit<Chunk, "repo_id" | "file_id">): Omit<Chunk, "repo_id" | "file_id">[] {
+  if (chunk.code.length <= SUBCHUNK_THRESHOLD) return [chunk];
+
+  const lines = chunk.code.split("\n");
+  const baseStart = chunk.start_line;
+
+  const boundaries = findNaturalBoundaries(lines);
+  let pieces: { start: number; end: number }[];
+
+  if (boundaries.length > 0) {
+    pieces = buildPiecesFromBoundaries(lines, boundaries, SUBCHUNK_THRESHOLD);
+    if (pieces.some(p => lines.slice(p.start, p.end).join("\n").length > SUBCHUNK_THRESHOLD)) {
+      pieces = fixedWindowSplit(lines, SUBCHUNK_THRESHOLD, SUBCHUNK_OVERLAP_LINES);
+    }
+  } else {
+    pieces = fixedWindowSplit(lines, SUBCHUNK_THRESHOLD, SUBCHUNK_OVERLAP_LINES);
+  }
+
+  const total = pieces.length;
+  if (total <= 1) return [chunk];
+
+  return pieces.map((p, idx) => ({
+    chunk_type: chunk.chunk_type,
+    name: `${chunk.name || "anonymous"} (part ${idx + 1}/${total})`,
+    code: lines.slice(p.start, p.end).join("\n"),
+    start_line: baseStart + p.start,
+    end_line: baseStart + p.end - 1,
+  }));
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
@@ -315,16 +358,16 @@ Deno.serve(async (req: Request) => {
       const batch = fileRows.slice(i, i + BATCH);
       const results = await Promise.all(
         batch.map(async (f) => {
-          if (isIgnoredFile(f.filepath)) return [];
           const contentRes = await fetch(rawBase + f.filepath, {
             headers: Deno.env.get("GITHUB_TOKEN")
               ? { Authorization: `Bearer ${Deno.env.get("GITHUB_TOKEN")}` }
               : {},
           });
           if (!contentRes.ok) return [];
-          const content = sanitizeText(await contentRes.text());
+          const content = await contentRes.text();
           const chunks = chunkFile(content, f.filepath);
-          return chunks.map((c) => ({ ...c, repo_id: repoId, file_id: f.id }));
+          const subdivided = chunks.flatMap((c) => subdivideChunk(c));
+          return subdivided.map((c) => ({ ...c, repo_id: repoId, file_id: f.id }));
         })
       );
       for (const r of results) allChunks.push(...(r as Chunk[]));

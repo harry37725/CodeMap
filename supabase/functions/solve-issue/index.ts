@@ -584,15 +584,50 @@ Deno.serve(async (req: Request) => {
       const filePaths = implicatedFiles.map((f) => f.filepath);
       console.log(`[propose_fix] session=${sessionId} repo_id=${session.repo_id} implicated_files=${JSON.stringify(filePaths)}`);
 
-      const { data: fileChunks } = await supabase
-        .from("chunks")
-        .select("filepath, name, start_line, end_line, code, chunk_type")
+      // The `chunks` table has no `filepath` column — only `file_id` (a
+      // foreign key into `files`). Querying chunks directly with
+      // `.in("filepath", filePaths)` (the old code) could never match
+      // anything, since that column doesn't exist there; it silently
+      // returned zero rows every time, on every repo. Resolve filepaths to
+      // file ids first, then query chunks by file_id, then stitch filepath
+      // back on in JS afterward so nothing downstream needs to change.
+      const { data: matchingFiles, error: filesLookupErr } = await supabase
+        .from("files")
+        .select("id, filepath")
         .eq("repo_id", session.repo_id)
-        .in("filepath", filePaths)
-        .order("filepath", { ascending: true })
+        .in("filepath", filePaths);
+
+      if (filesLookupErr) {
+        console.error(`[propose_fix] files lookup failed: ${filesLookupErr.message}`);
+      }
+      const fileIdToPath = new Map(
+        ((matchingFiles || []) as { id: string; filepath: string }[]).map((f) => [f.id, f.filepath])
+      );
+      const fileIds = [...fileIdToPath.keys()];
+      console.log(`[propose_fix] resolved ${fileIds.length} file ids for ${filePaths.length} implicated filepaths`);
+
+      const { data: fileChunks, error: chunksErr } = await supabase
+        .from("chunks")
+        .select("file_id, name, start_line, end_line, code, chunk_type")
+        .eq("repo_id", session.repo_id)
+        .in("file_id", fileIds)
+        .order("file_id", { ascending: true })
         .order("start_line", { ascending: true });
 
-      const allChunks = (fileChunks || []) as FixChunkRow[];
+      if (chunksErr) {
+        console.error(`[propose_fix] chunks fetch failed: ${chunksErr.message}`);
+      }
+
+      const allChunks: FixChunkRow[] = ((fileChunks || []) as { file_id: string; name: string | null; start_line: number; end_line: number; code: string; chunk_type: string }[])
+        .map((c) => ({
+          filepath: fileIdToPath.get(c.file_id) || "",
+          name: c.name,
+          start_line: c.start_line,
+          end_line: c.end_line,
+          code: c.code,
+          chunk_type: c.chunk_type,
+        }))
+        .filter((c) => c.filepath !== "");
       console.log(`[propose_fix] fetched ${allChunks.length} chunks across ${filePaths.length} files`);
 
       // Group chunks by filepath

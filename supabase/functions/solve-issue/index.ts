@@ -578,7 +578,9 @@ Deno.serve(async (req: Request) => {
       const feedback: string | undefined = body.feedback;
 
       // Re-retrieve ALL chunks for the implicated files, ordered by line number
-      const implicatedFiles = (session.analysis as { implicated_files?: { filepath: string }[] }).implicated_files || [];
+      const implicatedFiles = (session.analysis as {
+        implicated_files?: { filepath: string; start_line: number; end_line: number }[];
+      }).implicated_files || [];
       const filePaths = implicatedFiles.map((f) => f.filepath);
       console.log(`[propose_fix] session=${sessionId} repo_id=${session.repo_id} implicated_files=${JSON.stringify(filePaths)}`);
 
@@ -611,6 +613,18 @@ Deno.serve(async (req: Request) => {
       let totalCodeChars = 0;
       const fileContents = new Map<string, string>();
 
+      // Real start_line/end_line of the SPECIFIC chunk Locate matched for
+      // each file (not just "somewhere in this file") — used below to
+      // guarantee that exact region is always included, instead of walking
+      // the file top-down and potentially running out of budget before
+      // reaching it.
+      const matchedRangeByPath = new Map<string, { start_line: number; end_line: number }>();
+      for (const f of implicatedFiles) {
+        if (!matchedRangeByPath.has(f.filepath)) {
+          matchedRangeByPath.set(f.filepath, { start_line: f.start_line, end_line: f.end_line });
+        }
+      }
+
       // Cap to the top 3 implicated files, preserving the relevance order
       // Locate originally returned them in (filePaths) — NOT chunksByFile's
       // iteration order, which is alphabetical (from the DB query's
@@ -619,6 +633,17 @@ Deno.serve(async (req: Request) => {
       const MAX_FILES_FOR_FIX = 3;
       const orderedPaths = [...new Set(filePaths)].filter((p) => chunksByFile.has(p)).slice(0, MAX_FILES_FOR_FIX);
       const filesToProcess: [string, FixChunkRow[]][] = orderedPaths.map((p) => [p, chunksByFile.get(p)!]);
+
+      // Reserve a minimum slice of the shared budget for each file's
+      // matched region before any file starts consuming it greedily — so a
+      // lower-relevance file processed first (files are only ordered by
+      // Locate's overall ranking, not guaranteed per-file importance) can't
+      // starve a later file's actually-relevant chunk out of the budget.
+      const MIN_RESERVED_PER_FILE = 600;
+      const totalReserve = Math.min(
+        filesToProcess.length * MIN_RESERVED_PER_FILE,
+        MAX_TOTAL_CODE_CHARS
+      );
 
       for (const [filepath, chunks] of filesToProcess) {
         if (totalCodeChars >= MAX_TOTAL_CODE_CHARS) {
@@ -638,7 +663,12 @@ Deno.serve(async (req: Request) => {
           console.log(`[propose_fix] ${filepath}: GitHub fetch unavailable, using chunk reconstruction as fallback`);
         }
         fileContents.set(filepath, reconstructed);
-        const remaining = MAX_TOTAL_CODE_CHARS - totalCodeChars;
+        // Files still to come after this one keep their reserved minimum
+        // untouched — this file can use up to (its own reserve + whatever
+        // unreserved budget remains), not the entire remaining pool.
+        const remainingFilesAfterThis = filesToProcess.length - (filesToProcess.findIndex(([p]) => p === filepath) + 1);
+        const reserveForLaterFiles = Math.min(remainingFilesAfterThis * MIN_RESERVED_PER_FILE, totalReserve);
+        const remaining = Math.max(0, MAX_TOTAL_CODE_CHARS - totalCodeChars - reserveForLaterFiles);
 
         if (reconstructed.length <= MAX_FULL_FILE_CHARS && reconstructed.length <= remaining) {
           // Send the full file
@@ -649,21 +679,40 @@ Deno.serve(async (req: Request) => {
           totalCodeChars += reconstructed.length;
           console.log(`[propose_fix] ${filepath}: sent full file (${reconstructed.length} chars)`);
         } else {
-          // Send the import block verbatim + specific chunks with line ranges
+          // Send the import block verbatim + specific chunks with line ranges.
+          // Prioritize the chunk(s) overlapping the SPECIFIC region Locate
+          // matched for this file — guaranteed included first — before
+          // filling remaining budget with other chunks in file order. This
+          // is what actually fixes "the relevant code wasn't in the prompt":
+          // previously chunks were walked top-down regardless of relevance,
+          // so a match near the end of a large file could get starved out
+          // by budget spent on earlier, irrelevant chunks.
           const importBlock = extractImportBlock(reconstructed);
           const importSection = importBlock
             ? `--- ${filepath} (imports/declarations, top of file, VERBATIM) ---\n${importBlock}\n`
             : "";
 
+          const matchedRange = matchedRangeByPath.get(filepath);
+          const isMatched = (c: FixChunkRow) =>
+            matchedRange && c.start_line <= matchedRange.end_line && c.end_line >= matchedRange.start_line;
+          const orderedChunks = matchedRange
+            ? [...chunks].sort((a, b) => (isMatched(b) ? 1 : 0) - (isMatched(a) ? 1 : 0))
+            : chunks;
+
           const chunkSections: string[] = [];
           let chunkChars = importBlock.length;
-          for (const c of chunks) {
+          let includedMatchedChunk = false;
+          for (const c of orderedChunks) {
             if (chunkChars >= remaining) break;
             const chunkText = c.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining - chunkChars));
             chunkSections.push(
               `--- ${filepath} [lines ${c.start_line}-${c.end_line}] (${c.chunk_type}: ${c.name || "anonymous"}) ---\n${chunkText}`
             );
             chunkChars += chunkText.length;
+            if (isMatched(c)) includedMatchedChunk = true;
+          }
+          if (matchedRange && !includedMatchedChunk) {
+            console.log(`[propose_fix] WARNING: ${filepath} — matched region (lines ${matchedRange.start_line}-${matchedRange.end_line}) did NOT fit in budget even with priority ordering`);
           }
 
           codeBlocks.push(
@@ -671,7 +720,7 @@ Deno.serve(async (req: Request) => {
             `${importSection}\n${chunkSections.join("\n\n")}`
           );
           totalCodeChars += chunkChars;
-          console.log(`[propose_fix] ${filepath}: sent import block (${importBlock.length} chars) + ${chunkSections.length} chunks (${chunkChars} chars total)`);
+          console.log(`[propose_fix] ${filepath}: sent import block (${importBlock.length} chars) + ${chunkSections.length} chunks (${chunkChars} chars total), matched region included: ${includedMatchedChunk}`);
         }
       }
 

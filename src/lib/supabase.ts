@@ -177,7 +177,6 @@ export async function fetchGraphEdges(repoId: string): Promise<GraphEdge[]> {
 // ─── Issue Solver types & functions ──────────────────────────────────────────
 
 export interface IssueSolverSession {
-  user_id?: string | null;
   id: string;
   repo_id: string;
   github_url: string;
@@ -203,45 +202,6 @@ export interface IssueSolverSession {
   updated_at: string;
 }
 
-export interface IssueSolverMessage {
-  id: string;
-  session_id: string;
-  user_id: string | null;
-  role: "user" | "assistant";
-  content: string;
-  diff_snapshot: string | null;
-  stage_context: "pre_approval" | "post_pr";
-  created_at: string;
-}
-
-export interface PRCommentItem {
-  id: number;
-  user: string;
-  body: string;
-  created_at: string;
-  type: string;
-}
-
-export interface PRDetailsResponse {
-  prInfo: {
-    state: string;
-    merged: boolean;
-    mergeable_state: string;
-    title: string;
-    html_url: string;
-    head_branch: string;
-    created_at: string;
-    updated_at: string;
-  } | null;
-  comments: PRCommentItem[];
-  checksStatus: {
-    status: string;
-    total: number;
-    passed: number;
-    failed: number;
-  };
-}
-
 export interface GitHubUser {
   login: string;
   id: number;
@@ -253,90 +213,16 @@ const functionHeaders = () => ({
   Authorization: `Bearer ${supabaseAnonKey}`,
 });
 
-// ─── Token & Auth Storage Functions ──────────────────────────────────────────
-
-export async function fetchUserGithubToken(userId: string): Promise<string | null> {
-  const { data, error } = await supabase
-    .from("user_tokens")
-    .select("github_token")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) return null;
-  return data?.github_token || null;
-}
-
-export async function saveUserGithubToken(userId: string, token: string): Promise<void> {
-  const { error } = await supabase
-    .from("user_tokens")
-    .upsert({ user_id: userId, github_token: token, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
-  if (error) throw new Error(error.message);
-}
-
-export async function deleteUserGithubToken(userId: string): Promise<void> {
-  const { error } = await supabase.from("user_tokens").delete().eq("user_id", userId);
-  if (error) throw new Error(error.message);
-}
-
-// ─── Solver Sessions & Messages ─────────────────────────────────────────────
-
-export async function fetchUserSolverSessions(userId?: string): Promise<IssueSolverSession[]> {
-  let query = supabase
-    .from("issue_solver_sessions")
-    .select("*")
-    .order("updated_at", { ascending: false });
-  if (userId) query = query.eq("user_id", userId);
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return (data || []) as IssueSolverSession[];
-}
-
-export async function fetchSolverMessages(sessionId: string, stageContext?: "pre_approval" | "post_pr"): Promise<IssueSolverMessage[]> {
-  let query = supabase
-    .from("issue_solver_messages")
-    .select("*")
-    .eq("session_id", sessionId)
-    .order("created_at", { ascending: true });
-  if (stageContext) query = query.eq("stage_context", stageContext);
-  const { data, error } = await query;
-  if (error) return [];
-  return (data || []) as IssueSolverMessage[];
-}
-
-export async function saveSolverMessage(
-  sessionId: string,
-  role: "user" | "assistant",
-  content: string,
-  diffSnapshot?: string | null,
-  stageContext: "pre_approval" | "post_pr" = "pre_approval",
-  userId?: string | null
-): Promise<IssueSolverMessage> {
-  const { data, error } = await supabase
-    .from("issue_solver_messages")
-    .insert({
-      session_id: sessionId,
-      user_id: userId || null,
-      role,
-      content,
-      diff_snapshot: diffSnapshot || null,
-      stage_context: stageContext,
-    })
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  return data as IssueSolverMessage;
-}
-
 export async function createSolverSession(
   repoId: string,
   githubUrl: string,
   issueNumber: number | null,
-  issueText: string,
-  userId?: string | null
+  issueText: string
 ): Promise<IssueSolverSession> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
     headers: functionHeaders(),
-    body: JSON.stringify({ action: "create_session", repo_id: repoId, github_url: githubUrl, issue_number: issueNumber, issue_text: issueText, user_id: userId || null }),
+    body: JSON.stringify({ action: "create_session", repo_id: repoId, github_url: githubUrl, issue_number: issueNumber, issue_text: issueText }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `create_session failed (${res.status})`);
@@ -423,37 +309,3 @@ export async function openPR(githubToken: string, sessionId: string): Promise<{ 
   if (!res.ok) throw new Error(data.error || `open_pr failed (${res.status})`);
   return data;
 }
-
-export async function getPRDetails(githubToken: string, sessionId: string): Promise<PRDetailsResponse> {
-  const res = await fetch(`${functionBase}/github-action`, {
-    method: "POST",
-    headers: functionHeaders(),
-    body: JSON.stringify({ action: "get_pr_details", session_id: sessionId, github_token: githubToken }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `get_pr_details failed (${res.status})`);
-  return data as PRDetailsResponse;
-}
-
-export async function pushPRRevision(githubToken: string, sessionId: string, commitMessage?: string, customDiff?: string): Promise<{ success: boolean; commit_sha: string }> {
-  const res = await fetch(`${functionBase}/github-action`, {
-    method: "POST",
-    headers: functionHeaders(),
-    body: JSON.stringify({ action: "push_revision", session_id: sessionId, github_token: githubToken, commit_message: commitMessage, diff: customDiff }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `push_revision failed (${res.status})`);
-  return data;
-}
-
-export async function postPRComment(githubToken: string, sessionId: string, commentBody: string): Promise<{ comment_url: string }> {
-  const res = await fetch(`${functionBase}/github-action`, {
-    method: "POST",
-    headers: functionHeaders(),
-    body: JSON.stringify({ action: "post_pr_comment", session_id: sessionId, github_token: githubToken, comment_body: commentBody }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `post_pr_comment failed (${res.status})`);
-  return data;
-}
-

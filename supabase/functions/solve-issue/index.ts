@@ -111,6 +111,110 @@ async function callLLM(
   return data.choices?.[0]?.message?.content || "";
 }
 
+// ─── propose_fix helpers (Stage 4) ──────────────────────────────────────
+
+const MAX_FULL_FILE_CHARS = 6000;
+const MAX_IMPORT_BLOCK_LINES = 60;
+const DIFF_VALIDATION_THRESHOLD = 0.4;
+
+interface FixChunkRow {
+  filepath: string;
+  name: string | null;
+  start_line: number;
+  end_line: number;
+  code: string;
+  chunk_type: string;
+}
+
+function reconstructFile(chunks: FixChunkRow[]): string {
+  const sorted = [...chunks].sort((a, b) => a.start_line - b.start_line);
+  const parts: string[] = [];
+  let expectedLine = 1;
+  for (const c of sorted) {
+    if (c.start_line > expectedLine) {
+      parts.push(`// ... (lines ${expectedLine}-${c.start_line - 1} not available) ...`);
+    }
+    parts.push(c.code);
+    expectedLine = c.end_line + 1;
+  }
+  return parts.join("\n");
+}
+
+function extractImportBlock(fileContent: string): string {
+  const lines = fileContent.split("\n");
+  const importLines: string[] = [];
+  let blankStreak = 0;
+  for (const line of lines) {
+    if (importLines.length >= MAX_IMPORT_BLOCK_LINES) break;
+    const trimmed = line.trim();
+    if (trimmed === "") { blankStreak++; continue; }
+    const isImport = /^\s*(import\s|require\s*\(|from\s+['"]|#include\s|using\s|export\s+(?:default\s+)?(?:function|class|const|let|var)\s)/.test(line)
+      || /^\s*['"][^'"]+['"]\s*$/.test(trimmed)
+      || /^\s*export\s+\{/.test(trimmed)
+      || /^\s*\}\s*from\s+['"]/.test(trimmed);
+    if (isImport || blankStreak < 2) {
+      importLines.push(line);
+      blankStreak = 0;
+    } else {
+      break;
+    }
+  }
+  return importLines.join("\n");
+}
+
+function extractDiffPaths(diff: string): { oldPath: string | null; newPath: string | null } {
+  const lines = diff.split("\n");
+  let oldPath: string | null = null;
+  let newPath: string | null = null;
+  for (const line of lines) {
+    if (line.startsWith("--- ")) {
+      oldPath = line.slice(4).trim().replace(/^a\//, "").replace(/^b\//, "");
+    }
+    if (line.startsWith("+++ ")) {
+      newPath = line.slice(4).trim().replace(/^a\//, "").replace(/^b\//, "");
+    }
+    if (oldPath && newPath) break;
+  }
+  return { oldPath, newPath };
+}
+
+function validateDiffAgainstFile(diff: string, fileContent: string): { valid: boolean; matchRatio: number; unmatchedSample: string[] } {
+  const fileLines = fileContent.split("\n").map((l) => l.trim());
+  const fileLineSet = new Set(fileLines);
+  const diffLines = diff.split("\n");
+  let contextOrRemoved = 0;
+  let matched = 0;
+  const unmatched: string[] = [];
+
+  for (const line of diffLines) {
+    if (line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++") || line.startsWith("diff ") || line.startsWith("index ") || line.length === 0) continue;
+    if (line.startsWith(" ") || (line.startsWith("-") && !line.startsWith("---"))) {
+      const content = line.slice(1).trim();
+      if (!content) continue;
+      contextOrRemoved++;
+      if (fileLineSet.has(content)) {
+        matched++;
+      } else {
+        unmatched.push(content);
+      }
+    }
+  }
+
+  if (contextOrRemoved === 0) return { valid: true, matchRatio: 1, unmatchedSample: [] };
+  const matchRatio = matched / contextOrRemoved;
+  const valid = matchRatio >= DIFF_VALIDATION_THRESHOLD;
+  return { valid, matchRatio, unmatchedSample: unmatched.slice(0, 5) };
+}
+
+function correctDiffPaths(diff: string, realPath: string): string {
+  return diff
+    .replace(/^--- .+$/m, `--- a/${realPath}`)
+    .replace(/^\+\+\+ .+$/m, `+++ b/${realPath}`);
+}
+
+const DIFF_BLOCK_RE = new RegExp("```diff\\n([\\s\\S]*?)```");
+const REASONING_RE = /##\s*Reasoning\s*\n([\s\S]*?)$/;
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
@@ -428,11 +532,11 @@ Deno.serve(async (req: Request) => {
 
       const feedback: string | undefined = body.feedback;
 
-      // Re-retrieve the code chunks for the implicated files to give the fix model full file content
+      // Re-retrieve ALL chunks for the implicated files, ordered by line number
       const implicatedFiles = (session.analysis as { implicated_files?: { filepath: string }[] }).implicated_files || [];
       const filePaths = implicatedFiles.map((f) => f.filepath);
+      console.log(`[propose_fix] session=${sessionId} repo_id=${session.repo_id} implicated_files=${JSON.stringify(filePaths)}`);
 
-      // Fetch full file contents from chunks (file-level chunks have the full code)
       const { data: fileChunks } = await supabase
         .from("chunks")
         .select("filepath, name, start_line, end_line, code, chunk_type")
@@ -441,61 +545,171 @@ Deno.serve(async (req: Request) => {
         .order("filepath", { ascending: true })
         .order("start_line", { ascending: true });
 
-      // Also fetch the issue text and analysis explanation
+      const allChunks = (fileChunks || []) as FixChunkRow[];
+      console.log(`[propose_fix] fetched ${allChunks.length} chunks across ${filePaths.length} files`);
+
+      // Group chunks by filepath
+      const chunksByFile = new Map<string, FixChunkRow[]>();
+      for (const c of allChunks) {
+        if (!chunksByFile.has(c.filepath)) chunksByFile.set(c.filepath, []);
+        chunksByFile.get(c.filepath)!.push(c);
+      }
+
+      // Build code context: for each file, reconstruct the full file from chunks.
+      // If the file is small enough, send it whole. Otherwise, send the import block
+      // (verbatim, top of file) plus the specific relevant chunks with their real line ranges.
       const issueText = session.issue_text;
       const analysisData = session.analysis as { explanation?: string };
       const explanation = analysisData.explanation || "";
 
-      // Build the full code context (truncated to stay under TPM limits)
       const codeBlocks: string[] = [];
-      const seenFiles = new Set<string>();
       let totalCodeChars = 0;
-      for (const chunk of (fileChunks || []) as { filepath: string; name: string | null; start_line: number; end_line: number; code: string; chunk_type: string }[]) {
-        if (totalCodeChars >= MAX_TOTAL_CODE_CHARS) break;
-        const remaining = MAX_TOTAL_CODE_CHARS - totalCodeChars;
-        const trimmedCode = chunk.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining));
-        if (chunk.chunk_type === "file" && !seenFiles.has(chunk.filepath)) {
-          seenFiles.add(chunk.filepath);
-          codeBlocks.push(`--- ${chunk.filepath} (full file) ---\n${trimmedCode}`);
-        } else if (!seenFiles.has(chunk.filepath)) {
-          codeBlocks.push(`--- ${chunk.filepath} [lines ${chunk.start_line}-${chunk.end_line}] (${chunk.chunk_type}: ${chunk.name || "anonymous"}) ---\n${trimmedCode}`);
+      const fileContents = new Map<string, string>();
+
+      for (const [filepath, chunks] of chunksByFile) {
+        if (totalCodeChars >= MAX_TOTAL_CODE_CHARS) {
+          console.log(`[propose_fix] hit MAX_TOTAL_CODE_CHARS limit, skipping remaining files`);
+          break;
         }
-        totalCodeChars += trimmedCode.length;
+        const reconstructed = reconstructFile(chunks);
+        fileContents.set(filepath, reconstructed);
+        const remaining = MAX_TOTAL_CODE_CHARS - totalCodeChars;
+
+        if (reconstructed.length <= MAX_FULL_FILE_CHARS && reconstructed.length <= remaining) {
+          // Send the full file
+          codeBlocks.push(
+            `=== FILE: ${filepath} (full content, ${reconstructed.split("\n").length} lines) ===\n` +
+            `${reconstructed}`
+          );
+          totalCodeChars += reconstructed.length;
+          console.log(`[propose_fix] ${filepath}: sent full file (${reconstructed.length} chars)`);
+        } else {
+          // Send the import block verbatim + specific chunks with line ranges
+          const importBlock = extractImportBlock(reconstructed);
+          const importSection = importBlock
+            ? `--- ${filepath} (imports/declarations, top of file, VERBATIM) ---\n${importBlock}\n`
+            : "";
+
+          const chunkSections: string[] = [];
+          let chunkChars = importBlock.length;
+          for (const c of chunks) {
+            if (chunkChars >= remaining) break;
+            const chunkText = c.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining - chunkChars));
+            chunkSections.push(
+              `--- ${filepath} [lines ${c.start_line}-${c.end_line}] (${c.chunk_type}: ${c.name || "anonymous"}) ---\n${chunkText}`
+            );
+            chunkChars += chunkText.length;
+          }
+
+          codeBlocks.push(
+            `=== FILE: ${filepath} (partial — imports + relevant chunks) ===\n` +
+            `${importSection}\n${chunkSections.join("\n\n")}`
+          );
+          totalCodeChars += chunkChars;
+          console.log(`[propose_fix] ${filepath}: sent import block (${importBlock.length} chars) + ${chunkSections.length} chunks (${chunkChars} chars total)`);
+        }
       }
 
       const systemPrompt =
         "You are CodeMap's fix generator. You produce a concrete patch to fix a reported issue. " +
         "Output a unified diff (git diff format) that can be applied to the affected file(s). " +
-        "The diff must be syntactically valid and minimal — change only what's needed to fix the issue. " +
+        "The diff must be syntactically valid and minimal — change only what's needed to fix the issue.\n\n" +
+        "CRITICAL RULES:\n" +
+        "1. The --- and +++ headers in your diff MUST use the EXACT file path shown in the code context above (e.g. '--- a/path/to/file.tsx' and '+++ b/path/to/file.tsx'). Do NOT abbreviate, guess, or invent file paths.\n" +
+        "2. Every context line (lines starting with a space) and every removed line (lines starting with -) in your diff MUST match the real file content shown above, character for character. Do NOT paraphrase, reconstruct, or invent existing code.\n" +
+        "3. Do NOT use placeholder text like '...' or '/* rest of code */' inside any code line of the diff. Every line must be complete, real, applicable code.\n" +
+        "4. Only add (+) lines that are genuinely new. Only remove (-) lines that verbatim exist in the file. Context lines (space prefix) must be copied exactly from the source.\n" +
+        "5. If you need to reference existing imports, declarations, or state variables, look at the actual code provided above — do not guess what might be there.\n\n" +
         "After the diff, provide a brief reasoning section explaining what you changed and why.\n\n" +
         "Format your response EXACTLY as:\n" +
-        "```diff\n<unified diff here>\n```\n\n## Reasoning\n<your reasoning here>";
+        "~~~diff\n<unified diff here>\n~~~\n\n## Reasoning\n<your reasoning here>";
 
       let userPrompt =
         `## Issue\n${issueText.slice(0, MAX_ISSUE_CHARS)}\n\n` +
         `## Analysis\n${explanation.slice(0, 1500)}\n\n` +
-        `## Current Code\n${codeBlocks.join("\n\n")}\n\n` +
-        `## Task\nGenerate a unified diff to fix this issue. The diff must use proper --- /+++ headers with real file paths and @@ hunk headers.`;
+        `## Current Code (REAL file content — your diff must match this exactly)\n${codeBlocks.join("\n\n")}\n\n` +
+        `## Task\nGenerate a unified diff to fix this issue. ` +
+        `Use the EXACT file paths from the code context above for the --- and +++ headers. ` +
+        `Every context and removed line must match the real file content shown above. ` +
+        `Do not use placeholders or invent existing code.`;
 
       if (feedback) {
         userPrompt += `\n\n## User Feedback on Previous Fix\n${feedback}\n\nPlease revise the fix based on this feedback.`;
       }
 
-      const fixResponse = await callLLM(systemPrompt, userPrompt, groqKey, FIX_MODEL, 4096);
-
-      // Parse out the diff and reasoning
+      // Generate the diff, with one retry if validation fails
+      let fixResponse = await callLLM(systemPrompt, userPrompt, groqKey, FIX_MODEL, 4096);
       let diff = "";
       let reasoning = "";
-      const diffMatch = fixResponse.match(/```diff\n([\s\S]*?)```/);
-      if (diffMatch) {
-        diff = diffMatch[1].trim();
-      } else {
-        // Fallback: if no diff block, treat the whole response as diff
-        diff = fixResponse.trim();
+      const diffMatch = fixResponse.match(DIFF_BLOCK_RE);
+      diff = diffMatch ? diffMatch[1].trim() : fixResponse.trim();
+      const reasoningMatch = fixResponse.match(REASONING_RE);
+      reasoning = reasoningMatch ? reasoningMatch[1].trim() : "";
+
+      // Correct file paths in the diff headers to match real paths
+      const { oldPath } = extractDiffPaths(diff);
+      if (oldPath && filePaths.length > 0) {
+        // Find the best-matching real path
+        const realPath = filePaths.find((p) => oldPath.endsWith(p) || p.endsWith(oldPath)) || filePaths[0];
+        if (oldPath !== realPath) {
+          console.log(`[propose_fix] correcting diff path from '${oldPath}' to '${realPath}'`);
+          diff = correctDiffPaths(diff, realPath);
+        }
       }
-      const reasoningMatch = fixResponse.match(/##\s*Reasoning\s*\n([\s\S]*?)$/);
-      if (reasoningMatch) {
-        reasoning = reasoningMatch[1].trim();
+
+      // Validate the diff against real file content
+      let validationResults: { valid: boolean; matchRatio: number; unmatchedSample: string[] } = { valid: true, matchRatio: 1, unmatchedSample: [] };
+      if (filePaths.length === 1 && fileContents.has(filePaths[0])) {
+        validationResults = validateDiffAgainstFile(diff, fileContents.get(filePaths[0])!);
+        console.log(`[propose_fix] diff validation: matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid} unmatchedSample=${JSON.stringify(validationResults.unmatchedSample)}`);
+      } else if (filePaths.length > 0) {
+        // For multi-file diffs, validate against the first file's content
+        const firstFile = filePaths[0];
+        if (fileContents.has(firstFile)) {
+          validationResults = validateDiffAgainstFile(diff, fileContents.get(firstFile)!);
+          console.log(`[propose_fix] diff validation (first file '${firstFile}'): matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid}`);
+        }
+      }
+
+      // Retry once if validation failed
+      if (!validationResults.valid) {
+        console.log(`[propose_fix] first attempt failed validation (matchRatio=${validationResults.matchRatio.toFixed(2)}), retrying with explicit correction`);
+        const retryNote =
+          `\n\n## IMPORTANT: Your previous diff attempt did NOT match the real file content.\n` +
+          `The following lines in your diff did not exist in the real file:\n` +
+          validationResults.unmatchedSample.map((l) => `  - "${l.slice(0, 100)}"`).join("\n") + "\n\n" +
+          `Please regenerate the diff. Ensure every context line (space prefix) and removed line (- prefix) is copied EXACTLY from the real file content above. Do not paraphrase or invent existing code.";
+        fixResponse = await callLLM(systemPrompt, userPrompt + retryNote, groqKey, FIX_MODEL, 4096);
+        const retryDiffMatch = fixResponse.match(DIFF_BLOCK_RE);
+        diff = retryDiffMatch ? retryDiffMatch[1].trim() : fixResponse.trim();
+        const retryReasoningMatch = fixResponse.match(REASONING_RE);
+        reasoning = retryReasoningMatch ? retryReasoningMatch[1].trim() : "";
+
+        // Re-correct paths
+        const { oldPath: retryOldPath } = extractDiffPaths(diff);
+        if (retryOldPath && filePaths.length > 0) {
+          const realPath = filePaths.find((p) => retryOldPath.endsWith(p) || p.endsWith(retryOldPath)) || filePaths[0];
+          if (retryOldPath !== realPath) {
+            console.log(`[propose_fix] correcting retry diff path from '${retryOldPath}' to '${realPath}'`);
+            diff = correctDiffPaths(diff, realPath);
+          }
+        }
+
+        // Re-validate
+        if (filePaths.length >= 1 && fileContents.has(filePaths[0])) {
+          validationResults = validateDiffAgainstFile(diff, fileContents.get(filePaths[0])!);
+          console.log(`[propose_fix] retry diff validation: matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid}`);
+        }
+      }
+
+      // If still invalid after retry, surface a clear error
+      if (!validationResults.valid) {
+        const msg = `Unable to generate a diff that matches the actual file content (match ratio: ${(validationResults.matchRatio * 100).toFixed(0)}%). The model may be hallucinating file structure. Please try rephrasing the issue or providing more specific details about which file and function to modify.`;
+        console.error(`[propose_fix] ${msg}`);
+        return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
 
       await supabase

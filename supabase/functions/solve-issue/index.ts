@@ -140,6 +140,40 @@ function reconstructFile(chunks: FixChunkRow[]): string {
   return parts.join("\n");
 }
 
+// Fetch a file's real, current content directly from GitHub, rather than
+// reconstructing it from stored chunks. Chunk-based reconstruction can have
+// gaps wherever chunk boundaries don't perfectly tile the file (standalone
+// consts, type declarations, code between functions), which get filled with
+// a "not available" placeholder — meaning even the "full file" sent to the
+// fix model could already be missing real content. Fetching fresh avoids
+// that entirely and matches what apply_to_fork/open_pr will actually push
+// against, so the diff is grounded in the same content GitHub has.
+async function fetchRealFileContent(
+  githubUrl: string,
+  filepath: string
+): Promise<string | null> {
+  try {
+    const u = new URL(githubUrl.trim());
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length < 2) return null;
+    const owner = parts[0];
+    const repoName = parts[1].replace(/\.git$/, "");
+    const branch = parts[3] && parts[2] === "tree" ? encodeURIComponent(parts.slice(3).join("/")) : "HEAD";
+    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repoName}/${branch}/${filepath}`;
+    const res = await fetch(rawUrl, {
+      headers: Deno.env.get("GITHUB_TOKEN") ? { Authorization: `Bearer ${Deno.env.get("GITHUB_TOKEN")}` } : {},
+    });
+    if (!res.ok) {
+      console.log(`[propose_fix] fetchRealFileContent: ${filepath} returned ${res.status}, will fall back to chunk reconstruction`);
+      return null;
+    }
+    return await res.text();
+  } catch (e) {
+    console.log(`[propose_fix] fetchRealFileContent: ${filepath} failed (${e instanceof Error ? e.message : String(e)}), will fall back to chunk reconstruction`);
+    return null;
+  }
+}
+
 function extractImportBlock(fileContent: string): string {
   const lines = fileContent.split("\n");
   const importLines: string[] = [];
@@ -212,7 +246,10 @@ function correctDiffPaths(diff: string, realPath: string): string {
     .replace(/^\+\+\+ .+$/m, `+++ b/${realPath}`);
 }
 
-const DIFF_BLOCK_RE = new RegExp("```diff\\n([\\s\\S]*?)```");
+// LLMs don't always strictly follow the requested fence style, so match
+// either the instructed ~~~diff or the more common ```diff, whichever the
+// model actually used.
+const DIFF_BLOCK_RE = /(?:```|~~~)diff\n([\s\S]*?)(?:```|~~~)/;
 const REASONING_RE = /##\s*Reasoning\s*\n([\s\S]*?)$/;
 
 Deno.serve(async (req: Request) => {
@@ -566,12 +603,32 @@ Deno.serve(async (req: Request) => {
       let totalCodeChars = 0;
       const fileContents = new Map<string, string>();
 
-      for (const [filepath, chunks] of chunksByFile) {
+      // Cap to the top 3 implicated files, preserving the relevance order
+      // Locate originally returned them in (filePaths) — NOT chunksByFile's
+      // iteration order, which is alphabetical (from the DB query's
+      // ORDER BY filepath) and would otherwise silently drop the most
+      // relevant file if it happened to sort later alphabetically.
+      const MAX_FILES_FOR_FIX = 3;
+      const orderedPaths = [...new Set(filePaths)].filter((p) => chunksByFile.has(p)).slice(0, MAX_FILES_FOR_FIX);
+      const filesToProcess: [string, FixChunkRow[]][] = orderedPaths.map((p) => [p, chunksByFile.get(p)!]);
+
+      for (const [filepath, chunks] of filesToProcess) {
         if (totalCodeChars >= MAX_TOTAL_CODE_CHARS) {
           console.log(`[propose_fix] hit MAX_TOTAL_CODE_CHARS limit, skipping remaining files`);
           break;
         }
-        const reconstructed = reconstructFile(chunks);
+
+        // Prefer the real, current file content straight from GitHub over
+        // reconstructing from stored chunks — see fetchRealFileContent for
+        // why. Only fall back to chunk reconstruction if the fetch fails
+        // (e.g. file renamed/deleted since analysis, rate limiting).
+        const fetched = await fetchRealFileContent(session.github_url, filepath);
+        const reconstructed = fetched ?? reconstructFile(chunks);
+        if (fetched) {
+          console.log(`[propose_fix] ${filepath}: using real file content fetched from GitHub (${fetched.length} chars)`);
+        } else {
+          console.log(`[propose_fix] ${filepath}: GitHub fetch unavailable, using chunk reconstruction as fallback`);
+        }
         fileContents.set(filepath, reconstructed);
         const remaining = MAX_TOTAL_CODE_CHARS - totalCodeChars;
 
@@ -678,7 +735,7 @@ Deno.serve(async (req: Request) => {
           `\n\n## IMPORTANT: Your previous diff attempt did NOT match the real file content.\n` +
           `The following lines in your diff did not exist in the real file:\n` +
           validationResults.unmatchedSample.map((l) => `  - "${l.slice(0, 100)}"`).join("\n") + "\n\n" +
-          `Please regenerate the diff. Ensure every context line (space prefix) and removed line (- prefix) is copied EXACTLY from the real file content above. Do not paraphrase or invent existing code.";
+          `Please regenerate the diff. Ensure every context line (space prefix) and removed line (- prefix) is copied EXACTLY from the real file content above. Do not paraphrase or invent existing code.`;
         fixResponse = await callLLM(systemPrompt, userPrompt + retryNote, groqKey, FIX_MODEL, 4096);
         const retryDiffMatch = fixResponse.match(DIFF_BLOCK_RE);
         diff = retryDiffMatch ? retryDiffMatch[1].trim() : fixResponse.trim();

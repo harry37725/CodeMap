@@ -475,15 +475,23 @@ Deno.serve(async (req: Request) => {
       const graphEdges = (edges || []) as GraphEdge[];
       console.log(`[locate] graph context: ${fileRows.length} files, ${graphEdges.length} edges for repo_id=${session.repo_id}`);
       const fileMap = new Map(fileRows.map((f) => [f.id, f]));
+      // MatchChunk rows never carry a file_id (match_chunks doesn't return
+      // one) — look files up by filepath instead, which every chunk does
+      // have. Previously this fell back to chunk.id (the chunk's own row
+      // id, not a file id), which never matched anything in fileMap, so
+      // graphContextParts was silently empty on every request.
+      const fileByPath = new Map(fileRows.map((f) => [f.filepath, f]));
       const maxScore = Math.max(...fileRows.map((f) => f.centrality_score), 0.0001);
 
       // Build graph context for the implicated files
-      const implicatedFileIds = new Set(chunks.map((c) => c.file_id || c.id));
       const graphContextParts: string[] = [];
+      const seenGraphPaths = new Set<string>();
       for (const chunk of chunks) {
-        const fileId = chunk.file_id || chunk.id;
-        const file = fileMap.get(fileId);
+        if (seenGraphPaths.has(chunk.filepath)) continue;
+        const file = fileByPath.get(chunk.filepath);
         if (!file) continue;
+        seenGraphPaths.add(chunk.filepath);
+        const fileId = file.id;
         const dependents = graphEdges.filter((e) => e.target === fileId).map((e) => fileMap.get(e.source)?.filepath).filter(Boolean);
         const imports = graphEdges.filter((e) => e.source === fileId).map((e) => fileMap.get(e.target)?.filepath).filter(Boolean);
         const centralityPct = ((file.centrality_score / maxScore) * 100).toFixed(1);

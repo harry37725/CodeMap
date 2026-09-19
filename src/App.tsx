@@ -118,7 +118,7 @@ export default function App() {
     return <ResultsView repoId={route.repoId} onHome={goHome} />;
   }
   if (route.name === "solver") {
-    return <IssueSolverView onHome={goHome} />;
+    return <IssueSolverView onHome={goHome} onOpenRepo={goToResults} />;
   }
   return <LandingView onAnalyze={(url, repoId) => setRoute({ name: "loading", repoId: repoId ?? "", url })} onOpen={goToResults} onSolve={goSolve} />;
 }

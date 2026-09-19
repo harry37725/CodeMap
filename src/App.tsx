@@ -21,6 +21,7 @@ import {
   Table2,
   Sparkles,
   Wrench,
+  Settings2,
 } from "lucide-react";
 import {
   analyzeRepo,
@@ -164,43 +165,24 @@ function LandingView({
   };
 
   return (
-    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex">
-      <aside className="hidden md:flex w-80 shrink-0 bg-[#0c1519] text-[#dce8f5] flex-col px-5 py-6">
-        <div className="flex items-center gap-3 mb-8">
-          <Network className="w-6 h-6 text-[#25d5c2]" />
-          <span className="font-mono text-lg font-bold tracking-tight text-white">CodeMap</span>
-          <button className="ml-auto text-[#8ea1b8] hover:text-white transition" aria-label="Collapse sidebar"><ChevronLeft className="w-4 h-4" /></button>
-        </div>
-        <button onClick={() => { setUrl(""); window.location.hash = ""; }} className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border border-[#16776f] bg-[#0b292b] text-white font-mono text-sm hover:bg-[#103738] transition">
-          <span className="text-xl leading-none text-[#25d5c2]">+</span> New analysis
-        </button>
-        <div className="mt-7 flex items-center gap-2 text-[#7188a6] text-xs font-mono uppercase tracking-widest"><Clock className="w-4 h-4" /> History</div>
-        <div className="mt-4 space-y-2 overflow-y-auto">
-          {history.length === 0 ? <p className="text-sm text-[#7188a6] font-mono">Your analyses will appear here.</p> : history.map((repo) => (
-            <button key={repo.id} onClick={() => onOpen(repo.id)} className="w-full flex items-center gap-2.5 px-2 py-2.5 rounded-md hover:bg-white/5 transition text-left group">
-              <FileCode2 className="w-4 h-4 text-[#7e96b5] shrink-0" />
-              <span className="font-mono text-xs text-[#dce8f5] truncate flex-1">{shortUrl(repo.github_url)}</span>
-              <StatusBadge status={repo.status} />
-            </button>
+    <div className="codemap-app-shell">
+      <aside className="codemap-sidebar">
+        <div className="codemap-brand"><Network className="h-7 w-7 text-[#39c9bd]" /><span>CodeMap</span><small>CODERASE DASHBOARD</small></div>
+        <div className="codemap-rail-nav"><button className="codemap-rail-button"><FileCode2 /></button><button className="codemap-rail-button active"><Network /></button></div>
+        <div className="codemap-history-head"><Clock className="w-4 h-4" /> MY ISSUE HISTORY</div>
+        <div className="codemap-history-list">
+          {history.length === 0 ? <p className="codemap-history-empty">Your recent analyses will appear here.</p> : history.map((repo) => (
+            <button key={repo.id} onClick={() => onOpen(repo.id)} className="codemap-history-card"><strong><FileCode2 /> {shortUrl(repo.github_url)}</strong><span>Repository analysis</span><em>{repo.status}</em></button>
           ))}
         </div>
-        <button onClick={onSolve} className="mt-auto pt-6 flex items-center gap-2 text-xs font-mono text-[#8ea1b8] hover:text-[#25d5c2] transition"><Wrench className="w-3.5 h-3.5" /> Solve an issue</button>
+        <div className="codemap-sidebar-footer"><button onClick={onSolve} className="codemap-sidebar-action"><Wrench /> Solve an issue</button><button className="codemap-settings"><Settings2 /></button></div>
       </aside>
-      <main className="flex-1 flex flex-col min-w-0">
-        <div className="flex-1 flex flex-col items-center justify-center px-6 py-16">
-          <div className="w-full max-w-3xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full bg-[#090909] text-white px-5 py-2 text-sm font-semibold shadow-sm mb-10"><Network className="w-4 h-4" /> Understand an unfamiliar repository in minutes</div>
-            <h1 className="text-5xl sm:text-6xl font-black tracking-tight leading-[0.98] text-[#6c3478] mb-6">See how a codebase <span className="text-[#637895]">actually<br />fits together.</span></h1>
-            <p className="text-[#496684] mb-12 text-lg sm:text-xl leading-relaxed max-w-2xl mx-auto">Paste any public GitHub repository. CodeMap maps dependencies, surfaces the files that matter most, and gives every new engineer a grounded path into the code.</p>
-            <form onSubmit={submit} className="flex flex-col sm:flex-row gap-3 max-w-3xl mx-auto">
-              <div className="relative flex-1"><Github className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-[#263b59]" /><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/repository" disabled={loading} className="w-full pl-12 pr-5 py-4 rounded-xl bg-[#bd8a4d] border-0 text-[#172b45] placeholder-[#172b45] font-mono text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#6c3478]/30 transition" /></div>
-              <button type="submit" disabled={loading || !url.trim()} className="px-7 py-4 rounded-xl bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 text-[#19304d] font-semibold text-sm flex items-center justify-center gap-2 transition shadow-sm">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4 order-2" />} {loading ? "Analyzing..." : "Map this repository"}</button>
-            </form>
-            {error && <div className="mt-4 flex items-center justify-center gap-2 text-rose-600 text-sm"><AlertCircle className="w-4 h-4" /><span className="font-mono">{error}</span></div>}
-            <div className="mt-5 flex items-center justify-center gap-5 text-sm text-[#496684]"><span className="flex items-center gap-1.5"><Lock className="w-4 h-4" /> Public repositories only</span><span className="flex items-center gap-1.5"><Sparkles className="w-4 h-4" /> No installation required</span></div>
-          </div>
-        </div>
-        <footer className="py-4 text-center text-xs text-[#496684] font-mono">CodeMap · dependency-graph centrality ranking + RAG</footer>
+      <main className="codemap-workspace">
+        <header className="codemap-topbar"><div className="codemap-breadcrumb"><span>HOME</span> / <strong>GET STARTED</strong></div><button className="codemap-account">◯</button></header>
+        <div className="codemap-content"><div className="codemap-home-grid">
+          <section className="codemap-home-card"><Network /><h1>CODEBASE ANALYSIS</h1><p>Analyze a new repository to build a comprehensive dependency graph and explore the codebase through chat and semantic search.</p><form onSubmit={submit} className="w-full"><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/repository" disabled={loading} className="codemap-home-input" /><button type="submit" disabled={loading || !url.trim()} className="codemap-primary-button">{loading ? "Starting Analysis..." : "Start Repo Analysis"}</button></form></section>
+          <section className="codemap-home-card"><Wrench /><h1>ISSUE SOLVER</h1><p>Solve existing GitHub issues or bug descriptions. Walks through Location, Fix, Fork, and PR with human approval at every step.</p><button onClick={onSolve} className="codemap-primary-button">Solve an Issue</button></section>
+        </div>{error && <div className="mt-5 flex items-center justify-center gap-2 text-rose-600 text-sm"><AlertCircle className="w-4 h-4" />{error}</div>}</div>
       </main>
     </div>
   );

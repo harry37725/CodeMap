@@ -71,6 +71,8 @@ button { cursor: pointer; }
 .codemap-home-card svg { width: 145px; height: 145px; color: #517594; margin-bottom: auto; }
 .codemap-home-card h1 { margin: 0 0 10px; color: #111b25; font-size: 28px; font-weight: 500; letter-spacing: .01em; }
 .codemap-home-card p { min-height: 96px; margin: 0; color: #18232e; font-size: 20px; line-height: 1.2; }
+.codemap-home-input { width: 100%; margin-bottom: 10px; padding: 9px 12px; border: 1px solid #b9c8d4; border-radius: 7px; color: #172532; background: #f6f9fb; font: 14px 'DM Mono', monospace; outline: none; }
+.codemap-home-input:focus { border-color: #6997ca; box-shadow: 0 0 0 3px rgba(105, 151, 202, .18); }
 .codemap-primary-button { width: 100%; border: 0; border-radius: 7px; padding: 10px 16px; color: white; background: linear-gradient(180deg, #6997ca, #4f7fb4); font-size: 19px; box-shadow: 0 3px 7px rgba(66, 107, 151, .3); }
 .codemap-primary-button:hover { filter: brightness(1.06); transform: translateY(-1px); }
 

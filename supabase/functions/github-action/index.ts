@@ -115,7 +115,7 @@ function parseDiffSections(diff: string): FileDiffSection[] {
       const line = lines[i];
       if (line.startsWith("--- ") || line.startsWith("diff ")) break;
 
-      const hunkHeaderMatch = line.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/);
+      const hunkHeaderMatch = line.match(/^@@\s*-(\d+)/);
       if (hunkHeaderMatch) {
         if (currentHunk) hunks.push(currentHunk);
         currentHunk = { oldStart: parseInt(hunkHeaderMatch[1], 10), lines: [] };
@@ -457,6 +457,26 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      // A file section with zero parsed hunks means either the diff genuinely
+      // contained no changes for that file (which shouldn't happen — it
+      // wouldn't have a --- /+++ header at all in that case), or the model's
+      // "@@ ... @@" hunk header didn't match the expected format and every
+      // line in that hunk was silently dropped during parsing. The latter
+      // previously resulted in the original file being "committed" completely
+      // unchanged, with no error — exactly the "nothing happened" symptom
+      // this is meant to catch. Treat it as a parse failure, not a no-op.
+      for (const section of diffSections) {
+        console.log(`[apply_to_fork] parsed ${section.filepath}: ${section.hunks.length} hunk(s)`);
+        if (section.hunks.length === 0) {
+          const msg = `Could not parse any hunks for ${section.filepath} from the proposed diff — the "@@ ... @@" hunk header may be malformed. Refusing to commit this file with no actual change applied.`;
+          console.error(`[apply_to_fork] ${msg}`);
+          return new Response(JSON.stringify({ error: msg }), {
+            status: 422,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
+
       // Phase 1: fetch each file's REAL current content and apply its hunks
       // against that real content — validating every hunk actually matches
       // before accepting it. This entire phase runs to completion (or fails)
@@ -504,6 +524,12 @@ Deno.serve(async (req: Request) => {
             status: 422,
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
+        }
+
+        const contentChanged = applied.content !== originalContent;
+        console.log(`[apply_to_fork] ${section.filepath}: ${section.hunks.length} hunk(s) applied, original=${originalContent.length} chars, new=${applied.content.length} chars, content actually changed: ${contentChanged}`);
+        if (!contentChanged) {
+          console.warn(`[apply_to_fork] WARNING: ${section.filepath} — applied hunks produced content IDENTICAL to the original. This file will be committed with no real change. Check whether the diff's hunks were empty, targeted the wrong file, or were no-ops.`);
         }
 
         fileChanges.push({ filepath: section.filepath, newContent: applied.content, sha: fileSha });

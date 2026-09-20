@@ -37,6 +37,7 @@ button { cursor: pointer; }
   box-shadow: 10px 0 28px rgba(13, 24, 35, .13);
 }
 .codemap-brand { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 5px 18px; border-bottom: 1px solid rgba(164, 194, 211, .18); }
+.codemap-brand img { width: 28px; height: 28px; object-fit: contain; }
 .codemap-brand span { font-size: 25px; font-weight: 600; letter-spacing: -.03em; }
 .codemap-brand small { color: #8ea0b1; font: 11px 'DM Mono', monospace; margin-left: -4px; }
 .codemap-rail-nav { display: flex; gap: 8px; padding: 20px 0 24px; }

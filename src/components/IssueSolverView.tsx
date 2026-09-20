@@ -287,7 +287,7 @@ export default function IssueSolverView({
     <div className="codemap-app-shell">
       <aside className="codemap-sidebar">
         <div className="codemap-brand">
-          <Network className="h-7 w-7 text-[#39c9bd]" />
+          <img src="/icon-192.png" alt="" className="h-7 w-7 object-contain" />
           <span>CodeMap</span>
           <small>CODEBASE DASHBOARD</small>
         </div>
@@ -295,7 +295,7 @@ export default function IssueSolverView({
           <button onClick={onHome} className="codemap-rail-button" title="Codebase analysis">
             <FileCode2 />
           </button>
-          <button className="codemap-rail-button active" title="Issue solver">
+          <button type="button" className="codemap-rail-button active" title="Issue solver">
             <Wrench />
           </button>
         </div>

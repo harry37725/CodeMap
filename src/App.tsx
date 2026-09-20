@@ -167,8 +167,8 @@ function LandingView({
   return (
     <div className="codemap-app-shell">
       <aside className="codemap-sidebar">
-        <div className="codemap-brand"><Network className="h-7 w-7 text-[#39c9bd]" /><span>CodeMap</span><small>CODERASE DASHBOARD</small></div>
-        <div className="codemap-rail-nav"><button className="codemap-rail-button"><FileCode2 /></button><button className="codemap-rail-button active"><Network /></button></div>
+        <div className="codemap-brand"><img src="/icon-192.png" alt="" /><span>CodeMap</span><small>CODERASE DASHBOARD</small></div>
+        <div className="codemap-rail-nav"><button onClick={onHome} className="codemap-rail-button" title="Codebase analysis"><FileCode2 /></button><button onClick={onSolve} className="codemap-rail-button active" title="Solve an issue"><Network /></button></div>
         <div className="codemap-history-head"><Clock className="w-4 h-4" /> MY ISSUE HISTORY</div>
         <div className="codemap-history-list">
           {history.length === 0 ? <p className="codemap-history-empty">Your recent analyses will appear here.</p> : history.map((repo) => (
@@ -235,7 +235,7 @@ function LoadingView({ repoId, url, onDone, onHome }: { repoId: string; url: str
     <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
       <header className="border-b border-[#d8dce3]">
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-[#6c3478]" />
+          <img src="/icon-192.png" alt="" className="w-6 h-6 object-contain" />
           <span className="font-mono text-lg font-semibold tracking-tight text-[#263b59]">CodeMap</span>
         </div>
       </header>
@@ -314,7 +314,7 @@ function ResultsView({ repoId, onHome }: { repoId: string; onHome: () => void })
     <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
       <header className="border-b border-[#d8dce3]">
         <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-2.5">
-          <Network className="w-6 h-6 text-[#6c3478]" />
+          <img src="/icon-192.png" alt="" className="w-6 h-6 object-contain" />
           <span className="font-mono text-lg font-semibold tracking-tight text-[#263b59]">CodeMap</span>
           <button onClick={onHome} className="ml-auto flex items-center gap-1.5 text-sm text-[#637895] hover:text-[#6c3478] transition font-mono">
             <ChevronLeft className="w-4 h-4" />

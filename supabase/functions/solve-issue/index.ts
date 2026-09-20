@@ -81,18 +81,32 @@ function vectorLiteral(vec: number[]): string {
   return `[${vec.join(",")}]`;
 }
 
-interface LLMResult {
-  content: string;
-  finish_reason: string | null;
+async function callLLM(
+  systemPrompt: string,
+  userPrompt: string,
+  apiKey: string,
+  model: string,
+  maxTokens = 2048
+): Promise<string> {
+  const { content } = await callLLMWithMeta(systemPrompt, userPrompt, apiKey, model, maxTokens);
+  return content;
 }
 
+// Like callLLM, but also exposes finish_reason so callers can detect when
+// the model's response was cut off by the token limit ("length") rather
+// than completing naturally ("stop"). This matters a lot for diff
+// generation: a truncated diff's existing lines can still match the real
+// file content perfectly fine (it's just missing its ending), so
+// content-matching validation alone does not catch truncation — it needs
+// to be checked separately, and as early as possible, so a broken diff
+// never reaches the user for approval in the first place.
 async function callLLMWithMeta(
   systemPrompt: string,
   userPrompt: string,
   apiKey: string,
   model: string,
   maxTokens = 2048
-): Promise<LLMResult> {
+): Promise<{ content: string; finishReason: string | null }> {
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -113,22 +127,10 @@ async function callLLMWithMeta(
     throw new Error(`LLM API failed (${res.status}): ${detail.slice(0, 300)}`);
   }
   const data = await res.json();
-  const choice = data.choices?.[0];
   return {
-    content: choice?.message?.content || "",
-    finish_reason: choice?.finish_reason || null,
+    content: data.choices?.[0]?.message?.content || "",
+    finishReason: data.choices?.[0]?.finish_reason ?? null,
   };
-}
-
-async function callLLM(
-  systemPrompt: string,
-  userPrompt: string,
-  apiKey: string,
-  model: string,
-  maxTokens = 2048
-): Promise<string> {
-  const result = await callLLMWithMeta(systemPrompt, userPrompt, apiKey, model, maxTokens);
-  return result.content;
 }
 
 // ─── propose_fix helpers (Stage 4) ──────────────────────────────────────
@@ -160,14 +162,6 @@ function reconstructFile(chunks: FixChunkRow[]): string {
   return parts.join("\n");
 }
 
-// Fetch a file's real, current content directly from GitHub, rather than
-// reconstructing it from stored chunks. Chunk-based reconstruction can have
-// gaps wherever chunk boundaries don't perfectly tile the file (standalone
-// consts, type declarations, code between functions), which get filled with
-// a "not available" placeholder — meaning even the "full file" sent to the
-// fix model could already be missing real content. Fetching fresh avoids
-// that entirely and matches what apply_to_fork/open_pr will actually push
-// against, so the diff is grounded in the same content GitHub has.
 async function fetchRealFileContent(
   githubUrl: string,
   filepath: string
@@ -495,11 +489,6 @@ Deno.serve(async (req: Request) => {
       const graphEdges = (edges || []) as GraphEdge[];
       console.log(`[locate] graph context: ${fileRows.length} files, ${graphEdges.length} edges for repo_id=${session.repo_id}`);
       const fileMap = new Map(fileRows.map((f) => [f.id, f]));
-      // MatchChunk rows never carry a file_id (match_chunks doesn't return
-      // one) — look files up by filepath instead, which every chunk does
-      // have. Previously this fell back to chunk.id (the chunk's own row
-      // id, not a file id), which never matched anything in fileMap, so
-      // graphContextParts was silently empty on every request.
       const fileByPath = new Map(fileRows.map((f) => [f.filepath, f]));
       const maxScore = Math.max(...fileRows.map((f) => f.centrality_score), 0.0001);
 
@@ -604,13 +593,6 @@ Deno.serve(async (req: Request) => {
       const filePaths = implicatedFiles.map((f) => f.filepath);
       console.log(`[propose_fix] session=${sessionId} repo_id=${session.repo_id} implicated_files=${JSON.stringify(filePaths)}`);
 
-      // The `chunks` table has no `filepath` column — only `file_id` (a
-      // foreign key into `files`). Querying chunks directly with
-      // `.in("filepath", filePaths)` (the old code) could never match
-      // anything, since that column doesn't exist there; it silently
-      // returned zero rows every time, on every repo. Resolve filepaths to
-      // file ids first, then query chunks by file_id, then stitch filepath
-      // back on in JS afterward so nothing downstream needs to change.
       const { data: matchingFiles, error: filesLookupErr } = await supabase
         .from("files")
         .select("id, filepath")
@@ -657,9 +639,6 @@ Deno.serve(async (req: Request) => {
         chunksByFile.get(c.filepath)!.push(c);
       }
 
-      // Build code context: for each file, reconstruct the full file from chunks.
-      // If the file is small enough, send it whole. Otherwise, send the import block
-      // (verbatim, top of file) plus the specific relevant chunks with their real line ranges.
       const issueText = session.issue_text;
       const analysisData = session.analysis as { explanation?: string };
       const explanation = analysisData.explanation || "";
@@ -668,11 +647,6 @@ Deno.serve(async (req: Request) => {
       let totalCodeChars = 0;
       const fileContents = new Map<string, string>();
 
-      // Real start_line/end_line of the SPECIFIC chunk Locate matched for
-      // each file (not just "somewhere in this file") — used below to
-      // guarantee that exact region is always included, instead of walking
-      // the file top-down and potentially running out of budget before
-      // reaching it.
       const matchedRangeByPath = new Map<string, { start_line: number; end_line: number }>();
       for (const f of implicatedFiles) {
         if (!matchedRangeByPath.has(f.filepath)) {
@@ -680,20 +654,10 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // Cap to the top 3 implicated files, preserving the relevance order
-      // Locate originally returned them in (filePaths) — NOT chunksByFile's
-      // iteration order, which is alphabetical (from the DB query's
-      // ORDER BY filepath) and would otherwise silently drop the most
-      // relevant file if it happened to sort later alphabetically.
       const MAX_FILES_FOR_FIX = 3;
       const orderedPaths = [...new Set(filePaths)].filter((p) => chunksByFile.has(p)).slice(0, MAX_FILES_FOR_FIX);
       const filesToProcess: [string, FixChunkRow[]][] = orderedPaths.map((p) => [p, chunksByFile.get(p)!]);
 
-      // Reserve a minimum slice of the shared budget for each file's
-      // matched region before any file starts consuming it greedily — so a
-      // lower-relevance file processed first (files are only ordered by
-      // Locate's overall ranking, not guaranteed per-file importance) can't
-      // starve a later file's actually-relevant chunk out of the budget.
       const MIN_RESERVED_PER_FILE = 600;
       const totalReserve = Math.min(
         filesToProcess.length * MIN_RESERVED_PER_FILE,
@@ -706,10 +670,6 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        // Prefer the real, current file content straight from GitHub over
-        // reconstructing from stored chunks — see fetchRealFileContent for
-        // why. Only fall back to chunk reconstruction if the fetch fails
-        // (e.g. file renamed/deleted since analysis, rate limiting).
         const fetched = await fetchRealFileContent(session.github_url, filepath);
         const reconstructed = fetched ?? reconstructFile(chunks);
         if (fetched) {
@@ -718,15 +678,11 @@ Deno.serve(async (req: Request) => {
           console.log(`[propose_fix] ${filepath}: GitHub fetch unavailable, using chunk reconstruction as fallback`);
         }
         fileContents.set(filepath, reconstructed);
-        // Files still to come after this one keep their reserved minimum
-        // untouched — this file can use up to (its own reserve + whatever
-        // unreserved budget remains), not the entire remaining pool.
         const remainingFilesAfterThis = filesToProcess.length - (filesToProcess.findIndex(([p]) => p === filepath) + 1);
         const reserveForLaterFiles = Math.min(remainingFilesAfterThis * MIN_RESERVED_PER_FILE, totalReserve);
         const remaining = Math.max(0, MAX_TOTAL_CODE_CHARS - totalCodeChars - reserveForLaterFiles);
 
         if (reconstructed.length <= MAX_FULL_FILE_CHARS && reconstructed.length <= remaining) {
-          // Send the full file
           codeBlocks.push(
             `=== FILE: ${filepath} (full content, ${reconstructed.split("\n").length} lines) ===\n` +
             `${reconstructed}`
@@ -734,14 +690,6 @@ Deno.serve(async (req: Request) => {
           totalCodeChars += reconstructed.length;
           console.log(`[propose_fix] ${filepath}: sent full file (${reconstructed.length} chars)`);
         } else {
-          // Send the import block verbatim + specific chunks with line ranges.
-          // Prioritize the chunk(s) overlapping the SPECIFIC region Locate
-          // matched for this file — guaranteed included first — before
-          // filling remaining budget with other chunks in file order. This
-          // is what actually fixes "the relevant code wasn't in the prompt":
-          // previously chunks were walked top-down regardless of relevance,
-          // so a match near the end of a large file could get starved out
-          // by budget spent on earlier, irrelevant chunks.
           const importBlock = extractImportBlock(reconstructed);
           const importSection = importBlock
             ? `--- ${filepath} (imports/declarations, top of file, VERBATIM) ---\n${importBlock}\n`
@@ -806,45 +754,27 @@ Deno.serve(async (req: Request) => {
         userPrompt += `\n\n## User Feedback on Previous Fix\n${feedback}\n\nPlease revise the fix based on this feedback.`;
       }
 
-      // Generate the diff, with retries for truncation and validation
-      let llmResult = await callLLMWithMeta(systemPrompt, userPrompt, groqKey, FIX_MODEL, 4096);
-      let fixResponse = llmResult.content;
+      // Generate the diff, with one retry if validation fails OR the
+      // response was truncated by the token limit (finish_reason "length").
+      // Truncation detection matters separately from content validation:
+      // a cut-off diff's existing lines can still match the real file just
+      // fine, so matchRatio alone won't catch it — this is what let a
+      // truncated diff reach the user for approval before (only caught
+      // later, downstream, by the structural check at apply time).
+      let { content: fixResponse, finishReason } = await callLLMWithMeta(systemPrompt, userPrompt, groqKey, FIX_MODEL, 6000);
       let diff = "";
       let reasoning = "";
       const diffMatch = fixResponse.match(DIFF_BLOCK_RE);
       diff = diffMatch ? diffMatch[1].trim() : fixResponse.trim();
       const reasoningMatch = fixResponse.match(REASONING_RE);
       reasoning = reasoningMatch ? reasoningMatch[1].trim() : "";
-
-      // Check for truncation (finish_reason === "length" means the LLM was cut off by token limit)
-      if (llmResult.finish_reason === "length") {
-        console.log(`[propose_fix] first attempt truncated (finish_reason=length), retrying with concise instruction`);
-        const conciseNote =
-          "\n\n## IMPORTANT: Your previous response was cut off by the token limit. " +
-          "Produce a MORE CONCISE diff: use minimal context lines (1-2 lines per hunk, not entire functions), " +
-          "do not restate unchanged blocks, and focus only on the exact lines that need to change. " +
-          "The diff MUST complete within the output limit.";
-        llmResult = await callLLMWithMeta(systemPrompt, userPrompt + conciseNote, groqKey, FIX_MODEL, 4096);
-        fixResponse = llmResult.content;
-        const retryDiffMatch = fixResponse.match(DIFF_BLOCK_RE);
-        diff = retryDiffMatch ? retryDiffMatch[1].trim() : fixResponse.trim();
-        const retryReasoningMatch = fixResponse.match(REASONING_RE);
-        reasoning = retryReasoningMatch ? retryReasoningMatch[1].trim() : "";
-
-        if (llmResult.finish_reason === "length") {
-          const msg = "Unable to generate a complete diff for this change — the file may be too large or the change too complex for automatic generation. The model's response was truncated twice. Please try rephrasing the issue or break the fix into smaller steps.";
-          console.error(`[propose_fix] ${msg}`);
-          return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
-            status: 422,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
-        }
+      if (finishReason === "length") {
+        console.log(`[propose_fix] first attempt was truncated by token limit (finish_reason=length)`);
       }
 
       // Correct file paths in the diff headers to match real paths
       const { oldPath } = extractDiffPaths(diff);
       if (oldPath && filePaths.length > 0) {
-        // Find the best-matching real path
         const realPath = filePaths.find((p) => oldPath.endsWith(p) || p.endsWith(oldPath)) || filePaths[0];
         if (oldPath !== realPath) {
           console.log(`[propose_fix] correcting diff path from '${oldPath}' to '${realPath}'`);
@@ -858,7 +788,6 @@ Deno.serve(async (req: Request) => {
         validationResults = validateDiffAgainstFile(diff, fileContents.get(filePaths[0])!);
         console.log(`[propose_fix] diff validation: matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid} unmatchedSample=${JSON.stringify(validationResults.unmatchedSample)}`);
       } else if (filePaths.length > 0) {
-        // For multi-file diffs, validate against the first file's content
         const firstFile = filePaths[0];
         if (fileContents.has(firstFile)) {
           validationResults = validateDiffAgainstFile(diff, fileContents.get(firstFile)!);
@@ -866,21 +795,28 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // Retry once if validation failed
-      if (!validationResults.valid) {
-        console.log(`[propose_fix] first attempt failed validation (matchRatio=${validationResults.matchRatio.toFixed(2)}), retrying with explicit correction`);
-        const retryNote =
-          `\n\n## IMPORTANT: Your previous diff attempt did NOT match the real file content.\n` +
-          `The following lines in your diff did not exist in the real file:\n` +
-          validationResults.unmatchedSample.map((l) => `  - "${l.slice(0, 100)}"`).join("\n") + "\n\n" +
-          `Please regenerate the diff. Ensure every context line (space prefix) and removed line (- prefix) is copied EXACTLY from the real file content above. Do not paraphrase or invent existing code.`;
-        fixResponse = await callLLM(systemPrompt, userPrompt + retryNote, groqKey, FIX_MODEL, 4096);
+      // Retry once if validation failed OR the response was truncated
+      if (!validationResults.valid || finishReason === "length") {
+        const retryReason = finishReason === "length" ? "the response was truncated by the token limit" : `it failed content validation (matchRatio=${validationResults.matchRatio.toFixed(2)})`;
+        console.log(`[propose_fix] first attempt needs retry: ${retryReason}`);
+        const retryNote = finishReason === "length"
+          ? `\n\n## IMPORTANT: Your previous response was cut off before it finished (you ran out of output length).\n` +
+            `Please regenerate the diff more concisely — use minimal context lines per hunk (2-3 lines is enough), and do not restate large unchanged blocks. Make sure your diff and reasoning are fully complete this time, ending with a properly closed code fence.`
+          : `\n\n## IMPORTANT: Your previous diff attempt did NOT match the real file content.\n` +
+            `The following lines in your diff did not exist in the real file:\n` +
+            validationResults.unmatchedSample.map((l) => `  - "${l.slice(0, 100)}"`).join("\n") + "\n\n" +
+            `Please regenerate the diff. Ensure every context line (space prefix) and removed line (- prefix) is copied EXACTLY from the real file content above. Do not paraphrase or invent existing code.`;
+        const retryResult = await callLLMWithMeta(systemPrompt, userPrompt + retryNote, groqKey, FIX_MODEL, 6000);
+        fixResponse = retryResult.content;
+        finishReason = retryResult.finishReason;
+        if (finishReason === "length") {
+          console.log(`[propose_fix] retry was ALSO truncated by token limit`);
+        }
         const retryDiffMatch = fixResponse.match(DIFF_BLOCK_RE);
         diff = retryDiffMatch ? retryDiffMatch[1].trim() : fixResponse.trim();
         const retryReasoningMatch = fixResponse.match(REASONING_RE);
         reasoning = retryReasoningMatch ? retryReasoningMatch[1].trim() : "";
 
-        // Re-correct paths
         const { oldPath: retryOldPath } = extractDiffPaths(diff);
         if (retryOldPath && filePaths.length > 0) {
           const realPath = filePaths.find((p) => retryOldPath.endsWith(p) || p.endsWith(retryOldPath)) || filePaths[0];
@@ -890,11 +826,22 @@ Deno.serve(async (req: Request) => {
           }
         }
 
-        // Re-validate
         if (filePaths.length >= 1 && fileContents.has(filePaths[0])) {
           validationResults = validateDiffAgainstFile(diff, fileContents.get(filePaths[0])!);
           console.log(`[propose_fix] retry diff validation: matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid}`);
         }
+      }
+
+      // If still truncated after the retry, surface a clear, specific error
+      // — this is a different problem than hallucination (matchRatio can
+      // look fine right up to the cutoff point), so it gets its own message.
+      if (finishReason === "length") {
+        const msg = `Unable to generate a complete diff — the response was cut off by the token limit twice in a row. The file or change may be too large for automatic generation. Try describing a narrower, more specific change, or splitting this into smaller issues.`;
+        console.error(`[propose_fix] ${msg}`);
+        return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
 
       // If still invalid after retry, surface a clear error

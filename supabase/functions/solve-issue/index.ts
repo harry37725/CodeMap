@@ -81,13 +81,18 @@ function vectorLiteral(vec: number[]): string {
   return `[${vec.join(",")}]`;
 }
 
-async function callLLM(
+interface LLMResult {
+  content: string;
+  finish_reason: string | null;
+}
+
+async function callLLMWithMeta(
   systemPrompt: string,
   userPrompt: string,
   apiKey: string,
   model: string,
   maxTokens = 2048
-): Promise<string> {
+): Promise<LLMResult> {
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -108,7 +113,22 @@ async function callLLM(
     throw new Error(`LLM API failed (${res.status}): ${detail.slice(0, 300)}`);
   }
   const data = await res.json();
-  return data.choices?.[0]?.message?.content || "";
+  const choice = data.choices?.[0];
+  return {
+    content: choice?.message?.content || "",
+    finish_reason: choice?.finish_reason || null,
+  };
+}
+
+async function callLLM(
+  systemPrompt: string,
+  userPrompt: string,
+  apiKey: string,
+  model: string,
+  maxTokens = 2048
+): Promise<string> {
+  const result = await callLLMWithMeta(systemPrompt, userPrompt, apiKey, model, maxTokens);
+  return result.content;
 }
 
 // ─── propose_fix helpers (Stage 4) ──────────────────────────────────────
@@ -786,14 +806,40 @@ Deno.serve(async (req: Request) => {
         userPrompt += `\n\n## User Feedback on Previous Fix\n${feedback}\n\nPlease revise the fix based on this feedback.`;
       }
 
-      // Generate the diff, with one retry if validation fails
-      let fixResponse = await callLLM(systemPrompt, userPrompt, groqKey, FIX_MODEL, 4096);
+      // Generate the diff, with retries for truncation and validation
+      let llmResult = await callLLMWithMeta(systemPrompt, userPrompt, groqKey, FIX_MODEL, 4096);
+      let fixResponse = llmResult.content;
       let diff = "";
       let reasoning = "";
       const diffMatch = fixResponse.match(DIFF_BLOCK_RE);
       diff = diffMatch ? diffMatch[1].trim() : fixResponse.trim();
       const reasoningMatch = fixResponse.match(REASONING_RE);
       reasoning = reasoningMatch ? reasoningMatch[1].trim() : "";
+
+      // Check for truncation (finish_reason === "length" means the LLM was cut off by token limit)
+      if (llmResult.finish_reason === "length") {
+        console.log(`[propose_fix] first attempt truncated (finish_reason=length), retrying with concise instruction`);
+        const conciseNote =
+          "\n\n## IMPORTANT: Your previous response was cut off by the token limit. " +
+          "Produce a MORE CONCISE diff: use minimal context lines (1-2 lines per hunk, not entire functions), " +
+          "do not restate unchanged blocks, and focus only on the exact lines that need to change. " +
+          "The diff MUST complete within the output limit.";
+        llmResult = await callLLMWithMeta(systemPrompt, userPrompt + conciseNote, groqKey, FIX_MODEL, 4096);
+        fixResponse = llmResult.content;
+        const retryDiffMatch = fixResponse.match(DIFF_BLOCK_RE);
+        diff = retryDiffMatch ? retryDiffMatch[1].trim() : fixResponse.trim();
+        const retryReasoningMatch = fixResponse.match(REASONING_RE);
+        reasoning = retryReasoningMatch ? retryReasoningMatch[1].trim() : "";
+
+        if (llmResult.finish_reason === "length") {
+          const msg = "Unable to generate a complete diff for this change — the file may be too large or the change too complex for automatic generation. The model's response was truncated twice. Please try rephrasing the issue or break the fix into smaller steps.";
+          console.error(`[propose_fix] ${msg}`);
+          return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
+            status: 422,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
 
       // Correct file paths in the diff headers to match real paths
       const { oldPath } = extractDiffPaths(diff);

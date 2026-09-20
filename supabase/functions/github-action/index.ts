@@ -22,6 +22,52 @@ interface FileChange {
   newContent: string;
 }
 
+function isStructurallyValidContent(content: string): { valid: boolean; reason: string } {
+  if (content.trim().length === 0) return { valid: false, reason: "empty content" };
+
+  // Check balanced brackets
+  let braces = 0, parens = 0, brackets = 0;
+  let inString: string | null = null;
+  let inTemplate = false;
+  let escaped = false;
+  for (let k = 0; k < content.length; k++) {
+    const ch = content[k];
+    if (escaped) { escaped = false; continue; }
+    if (ch === "\\" && inString) { escaped = true; continue; }
+    if (inString) {
+      if (ch === inString) inString = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { inString = ch; continue; }
+    if (ch === "`" && !inTemplate) { inTemplate = true; continue; }
+    if (ch === "`" && inTemplate) { inTemplate = false; continue; }
+    if (inTemplate) continue;
+    if (ch === "{") braces++;
+    else if (ch === "}") braces--;
+    else if (ch === "(") parens++;
+    else if (ch === ")") parens--;
+    else if (ch === "[") brackets++;
+    else if (ch === "]") brackets--;
+  }
+  if (braces !== 0 || parens !== 0 || brackets !== 0) {
+    return { valid: false, reason: `unbalanced brackets ({:${braces}, (:${parens}, [:${brackets})` };
+  }
+
+  // Check for dangling/incomplete JSX tags at end of file
+  const trimmed = content.trimEnd();
+  const last300 = trimmed.slice(-300);
+  // Look for an unclosed < (not followed by a matching > before EOF)
+  const lastOpenTag = last300.lastIndexOf("<");
+  if (lastOpenTag !== -1) {
+    const afterOpen = last300.slice(lastOpenTag);
+    if (!afterOpen.includes(">")) {
+      return { valid: false, reason: "content ends with an incomplete JSX tag (unclosed '<')" };
+    }
+  }
+
+  return { valid: true, reason: "" };
+}
+
 function parseUnifiedDiff(diff: string): FileChange[] {
   const lines = diff.split("\n");
   const changes: FileChange[] = [];
@@ -289,6 +335,17 @@ Deno.serve(async (req: Request) => {
 
       const commitShas: string[] = [];
       for (const change of fileChanges) {
+        // Structural sanity check on the new file content before writing
+        const sanity = isStructurallyValidContent(change.newContent);
+        if (!sanity.valid) {
+          const msg = `Generated patch for ${change.filepath} could not be safely applied — the resulting file content is structurally invalid (${sanity.reason}). The proposed diff was likely truncated. Aborting before any files are written.`;
+          console.error(`[apply_to_fork] ${msg}`);
+          return new Response(JSON.stringify({ error: msg }), {
+            status: 422,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
         // Get the current file content (to get its blob SHA for update)
         const fileRes = await githubFetch(`/repos/${forkFullName}/contents/${change.filepath}?ref=${branchName}`, githubToken);
         let fileSha: string | null = null;

@@ -114,6 +114,7 @@ export default function IssueSolverView({
   const [githubToken, setGithubToken] = useState("");
   const [githubUser, setGithubUser] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState("");
+  const [forking, setForking] = useState(false);
 
   // Analysis result
   const [analysis, setAnalysis] = useState<IssueSolverSession["analysis"]>(null);
@@ -239,13 +240,23 @@ export default function IssueSolverView({
   // ─── GitHub auth ─────────────────────────────────────────────────────────
   const handleGitHubAuth = async () => {
     setError(null);
-    if (!tokenInput.trim()) return;
+    if (!tokenInput.trim() || !sessionId) return;
+    const token = tokenInput.trim();
+    setForking(true);
     try {
-      const user = await getGitHubUser(tokenInput.trim());
-      setGithubToken(tokenInput.trim());
+      const user = await getGitHubUser(token);
+      setGithubToken(token);
       setGithubUser(user.login);
+
+      const result = await applyToFork(token, sessionId);
+      setForkResult({ branch_url: result.branch_url, branch_name: result.branch_name });
+      setStage("fork_result");
+      refreshSession();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "GitHub authentication failed");
+      setError(err instanceof Error ? err.message : "GitHub authentication or fork failed");
+      setStage("fork_result");
+    } finally {
+      setForking(false);
     }
   };
 
@@ -635,11 +646,11 @@ export default function IssueSolverView({
                       />
                       <button
                         onClick={handleGitHubAuth}
-                        disabled={!tokenInput.trim()}
+                        disabled={!tokenInput.trim() || forking}
                         className="px-5 py-2.5 rounded-lg bg-[#607ba7] hover:bg-[#526d99] disabled:opacity-40 text-white font-semibold text-sm flex items-center gap-2 transition"
                       >
-                        <Lock className="w-4 h-4" />
-                        Authenticate
+                        {forking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+                        {forking ? "Forking..." : "Authenticate & Fork"}
                       </button>
                       <p className="text-xs text-[#7890aa] font-mono">
                         The token is used only for this session to fork the repo and push your fix. It is not stored.
@@ -653,7 +664,7 @@ export default function IssueSolverView({
                   )}
                 </div>
 
-                {githubUser && !forkResult && stage === "forking" && (
+                {forking && !forkResult && (
                   <div className="flex flex-col items-center justify-center py-10 gap-4">
                     <Loader2 className="w-8 h-8 text-[#6c3478] animate-spin" />
                     <p className="font-mono text-sm text-[#637895]">Forking repo and pushing fix...</p>

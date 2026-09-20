@@ -168,7 +168,7 @@ function LandingView({
     <div className="codemap-app-shell">
       <aside className="codemap-sidebar">
         <div className="codemap-brand"><img src="/icon-192.png" alt="" /><span>CodeMap</span><small>CODERASE DASHBOARD</small></div>
-        <div className="codemap-rail-nav"><button onClick={onHome} className="codemap-rail-button" title="Codebase analysis"><FileCode2 /></button><button onClick={onSolve} className="codemap-rail-button active" title="Solve an issue"><Network /></button></div>
+        <div className="codemap-rail-nav"><button className="codemap-rail-button active" title="Codebase analysis"><FileCode2 /></button><button onClick={onSolve} className="codemap-rail-button" title="Solve an issue"><Network /></button></div>
         <div className="codemap-history-head"><Clock className="w-4 h-4" /> MY ISSUE HISTORY</div>
         <div className="codemap-history-list">
           {history.length === 0 ? <p className="codemap-history-empty">Your recent analyses will appear here.</p> : history.map((repo) => (

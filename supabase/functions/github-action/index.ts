@@ -22,6 +22,16 @@ interface FileChange {
   newContent: string;
 }
 
+interface Hunk {
+  oldStart: number; // 1-based line number in the original file
+  lines: { marker: " " | "+" | "-"; text: string }[];
+}
+
+interface FileDiffSection {
+  filepath: string;
+  hunks: Hunk[];
+}
+
 function isStructurallyValidContent(content: string): { valid: boolean; reason: string } {
   if (content.trim().length === 0) return { valid: false, reason: "empty content" };
 
@@ -68,13 +78,17 @@ function isStructurallyValidContent(content: string): { valid: boolean; reason: 
   return { valid: true, reason: "" };
 }
 
-function parseUnifiedDiff(diff: string): FileChange[] {
+// Parse a unified diff into per-file sections, each with its individual
+// hunks kept separate (never flattened together). Each hunk retains its
+// claimed starting line number from the "@@ -oldStart,oldLines +newStart,newLines @@"
+// header, which applyHunksToContent uses to locate and verify the hunk
+// against the real original file content.
+function parseDiffSections(diff: string): FileDiffSection[] {
   const lines = diff.split("\n");
-  const changes: FileChange[] = [];
+  const sections: FileDiffSection[] = [];
   let i = 0;
 
   while (i < lines.length) {
-    // Find next --- /+++ pair
     let minusIdx = -1;
     for (let j = i; j < lines.length; j++) {
       if (lines[j].startsWith("--- ")) {
@@ -90,34 +104,134 @@ function parseUnifiedDiff(diff: string): FileChange[] {
       continue;
     }
 
-    // Extract filepath from +++ line (strip "b/" prefix if present)
     let filepath = lines[plusIdx].slice(4).trim();
     if (filepath.startsWith("b/")) filepath = filepath.slice(2);
 
-    // Collect hunk lines
     i = plusIdx + 1;
-    const newLines: string[] = [];
+    const hunks: Hunk[] = [];
+    let currentHunk: Hunk | null = null;
 
     while (i < lines.length) {
       const line = lines[i];
       if (line.startsWith("--- ") || line.startsWith("diff ")) break;
-      if (line.startsWith("@@")) {
+
+      const hunkHeaderMatch = line.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/);
+      if (hunkHeaderMatch) {
+        if (currentHunk) hunks.push(currentHunk);
+        currentHunk = { oldStart: parseInt(hunkHeaderMatch[1], 10), lines: [] };
         i++;
         continue;
       }
-      if (line.startsWith(" ") || line.startsWith("+")) {
-        // Context line or added line → part of new content
-        newLines.push(line.startsWith("+") ? line.slice(1) : line.slice(1));
+
+      if (currentHunk) {
+        if (line.startsWith(" ")) currentHunk.lines.push({ marker: " ", text: line.slice(1) });
+        else if (line.startsWith("+")) currentHunk.lines.push({ marker: "+", text: line.slice(1) });
+        else if (line.startsWith("-")) currentHunk.lines.push({ marker: "-", text: line.slice(1) });
+        // lines starting with "\" (e.g. "\ No newline at end of file") are metadata — skip
       }
-      // Lines starting with "-" are removed → skip
-      // Lines starting with "\" are diff metadata → skip
       i++;
     }
+    if (currentHunk) hunks.push(currentHunk);
 
-    changes.push({ filepath, newContent: newLines.join("\n") });
+    sections.push({ filepath, hunks });
   }
 
-  return changes;
+  return sections;
+}
+
+// Apply a file's hunks against its REAL original content, respecting each
+// hunk's claimed position and verifying context/removed lines actually
+// match there before splicing anything in. This replaces the previous
+// approach, which ignored hunk boundaries and line numbers entirely and
+// just concatenated every context/added line found anywhere in the diff —
+// which worked by coincidence for a single full-file hunk, but silently
+// glued unrelated hunks together (or appended an insert-only hunk to the
+// end of an unrelated, otherwise-unchanged reproduction of the file) for
+// any diff with more than one hunk per file.
+//
+// A small search window (+/- SEARCH_WINDOW lines) around the hunk's claimed
+// oldStart is used to tolerate minor line-number drift from the model,
+// since LLM-generated line numbers are frequently off by a few lines even
+// when the actual context content is correct.
+const SEARCH_WINDOW = 15;
+
+function applyHunksToContent(
+  original: string,
+  hunks: Hunk[]
+): { content: string; error?: string } {
+  const originalLines = original.split("\n");
+  const resultLines: string[] = [];
+  let origIdx = 0; // 0-based cursor into originalLines, monotonically increasing
+
+  // Sort hunks by claimed position so out-of-order hunks in the diff don't
+  // cause us to walk backwards through the original file.
+  const sortedHunks = [...hunks].sort((a, b) => a.oldStart - b.oldStart);
+
+  for (const hunk of sortedHunks) {
+    // The first non-added line in the hunk (context or removed) is what we
+    // actually search for in the original file — added lines have no
+    // counterpart to match against.
+    const firstAnchor = hunk.lines.find((l) => l.marker !== "+");
+    const claimedIdx = hunk.oldStart - 1;
+
+    let matchIdx = -1;
+    if (!firstAnchor) {
+      // Pure-insertion hunk (only "+" lines, no context/removed at all) —
+      // trust the claimed line number directly, clamped to file bounds.
+      matchIdx = Math.max(origIdx, Math.min(claimedIdx, originalLines.length));
+    } else {
+      // Search a window around the claimed position for a line matching
+      // the hunk's first anchor line, starting from wherever we already
+      // are in the file (never search backwards past origIdx).
+      const searchStart = Math.max(origIdx, claimedIdx - SEARCH_WINDOW);
+      const searchEnd = Math.min(originalLines.length, claimedIdx + SEARCH_WINDOW);
+      for (let k = searchStart; k < searchEnd; k++) {
+        if (originalLines[k] === firstAnchor.text) {
+          matchIdx = k;
+          break;
+        }
+      }
+    }
+
+    if (matchIdx === -1) {
+      return {
+        content: "",
+        error: `could not locate hunk claiming to start near original line ${hunk.oldStart} — expected to find "${firstAnchor?.text.slice(0, 80) ?? ""}" within ${SEARCH_WINDOW} lines of that position, but no match was found. The diff may not match the current file content.`,
+      };
+    }
+
+    // Copy unchanged lines from wherever we are up to the matched start.
+    resultLines.push(...originalLines.slice(origIdx, matchIdx));
+    origIdx = matchIdx;
+
+    for (const hLine of hunk.lines) {
+      if (hLine.marker === " ") {
+        if (originalLines[origIdx] !== hLine.text) {
+          return {
+            content: "",
+            error: `context line mismatch at original line ${origIdx + 1}: file has "${(originalLines[origIdx] ?? "<end of file>").slice(0, 80)}", diff expected "${hLine.text.slice(0, 80)}".`,
+          };
+        }
+        resultLines.push(hLine.text);
+        origIdx++;
+      } else if (hLine.marker === "-") {
+        if (originalLines[origIdx] !== hLine.text) {
+          return {
+            content: "",
+            error: `removed-line mismatch at original line ${origIdx + 1}: file has "${(originalLines[origIdx] ?? "<end of file>").slice(0, 80)}", diff expected to remove "${hLine.text.slice(0, 80)}".`,
+          };
+        }
+        origIdx++; // consumed from original, not carried into result
+      } else {
+        // Added line — goes into the result, does not consume from original.
+        resultLines.push(hLine.text);
+      }
+    }
+  }
+
+  // Copy whatever remains of the original file after the last hunk.
+  resultLines.push(...originalLines.slice(origIdx));
+  return { content: resultLines.join("\n") };
 }
 
 async function githubFetch(path: string, token: string, options: RequestInit = {}): Promise<Response> {
@@ -221,9 +335,17 @@ Deno.serve(async (req: Request) => {
       const user = await userRes.json();
       const ghUser: string = user.login;
 
-      // 2. Check if fork already exists, fork if not
-      const forkCheckRes = await githubFetch(`/repos/${ghUser}/${repo}`, githubToken);
+      // 2. Check if fork already exists, fork if not.
+      // Special case: if the authenticated user IS the repo owner, there's
+      // nothing to fork — GitHub doesn't allow forking your own repo to
+      // yourself, and you already have push access. Work directly on the
+      // origin repo instead.
       let forkFullName: string;
+
+      if (ghUser.toLowerCase() === owner.toLowerCase()) {
+        forkFullName = `${owner}/${repo}`;
+      } else {
+      const forkCheckRes = await githubFetch(`/repos/${ghUser}/${repo}`, githubToken);
 
       if (forkCheckRes.status === 404) {
         // Fork the repo
@@ -281,6 +403,7 @@ Deno.serve(async (req: Request) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
+      } // end else (ghUser !== owner)
 
       // 3. Get the default branch's latest commit SHA
       const branchRes = await githubFetch(`/repos/${forkFullName}`, githubToken);
@@ -323,22 +446,46 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      // 5. Parse the diff and commit each file change
-      const fileChanges = parseUnifiedDiff(session.proposed_diff);
+      // 5. Parse the diff into per-file hunk sections (hunks kept separate,
+      // never flattened — see parseDiffSections/applyHunksToContent above).
+      const diffSections = parseDiffSections(session.proposed_diff);
 
-      if (fileChanges.length === 0) {
+      if (diffSections.length === 0) {
         return new Response(JSON.stringify({ error: "Could not parse any file changes from the proposed diff" }), {
           status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
 
-      const commitShas: string[] = [];
-      for (const change of fileChanges) {
-        // Structural sanity check on the new file content before writing
-        const sanity = isStructurallyValidContent(change.newContent);
-        if (!sanity.valid) {
-          const msg = `Generated patch for ${change.filepath} could not be safely applied — the resulting file content is structurally invalid (${sanity.reason}). The proposed diff was likely truncated. Aborting before any files are written.`;
+      // Phase 1: fetch each file's REAL current content and apply its hunks
+      // against that real content — validating every hunk actually matches
+      // before accepting it. This entire phase runs to completion (or fails)
+      // BEFORE any commit is made, so a bad hunk in file 2 of 3 can't leave
+      // file 1 already written with file 2/3 left broken or missing.
+      const fileChanges: (FileChange & { sha: string | null })[] = [];
+      for (const section of diffSections) {
+        const fileRes = await githubFetch(`/repos/${forkFullName}/contents/${section.filepath}?ref=${branchName}`, githubToken);
+        let fileSha: string | null = null;
+        let originalContent = "";
+        if (fileRes.ok) {
+          const fileData = await fileRes.json();
+          fileSha = fileData.sha;
+          originalContent = fileData.encoding === "base64"
+            ? decodeURIComponent(escape(atob(fileData.content.replace(/\n/g, ""))))
+            : (fileData.content ?? "");
+        } else if (fileRes.status !== 404) {
+          const detail = await fileRes.text();
+          return new Response(JSON.stringify({ error: `Failed to fetch current content of ${section.filepath} (${fileRes.status}): ${detail.slice(0, 200)}` }), {
+            status: 502,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        // A 404 (file doesn't exist yet) is valid for a brand-new file —
+        // originalContent stays "" and hunks must be pure insertions.
+
+        const applied = applyHunksToContent(originalContent, section.hunks);
+        if (applied.error) {
+          const msg = `Generated patch for ${section.filepath} could not be safely applied — ${applied.error} Aborting before any files are written.`;
           console.error(`[apply_to_fork] ${msg}`);
           return new Response(JSON.stringify({ error: msg }), {
             status: 422,
@@ -346,15 +493,25 @@ Deno.serve(async (req: Request) => {
           });
         }
 
-        // Get the current file content (to get its blob SHA for update)
-        const fileRes = await githubFetch(`/repos/${forkFullName}/contents/${change.filepath}?ref=${branchName}`, githubToken);
-        let fileSha: string | null = null;
-        if (fileRes.ok) {
-          const fileData = await fileRes.json();
-          fileSha = fileData.sha;
+        // Structural sanity check as a second, independent layer of defense
+        // (catches truncation and similar issues the hunk-matching above
+        // wouldn't necessarily flag on its own).
+        const sanity = isStructurallyValidContent(applied.content);
+        if (!sanity.valid) {
+          const msg = `Generated patch for ${section.filepath} could not be safely applied — the resulting file content is structurally invalid (${sanity.reason}). The proposed diff was likely truncated. Aborting before any files are written.`;
+          console.error(`[apply_to_fork] ${msg}`);
+          return new Response(JSON.stringify({ error: msg }), {
+            status: 422,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
         }
 
-        // Create or update the file
+        fileChanges.push({ filepath: section.filepath, newContent: applied.content, sha: fileSha });
+      }
+
+      // Phase 2: all files validated successfully — now actually commit them.
+      const commitShas: string[] = [];
+      for (const change of fileChanges) {
         const content = btoa(unescape(encodeURIComponent(change.newContent)));
         const upsertRes = await githubFetch(`/repos/${forkFullName}/contents/${change.filepath}`, githubToken, {
           method: "PUT",
@@ -363,7 +520,7 @@ Deno.serve(async (req: Request) => {
             message: `fix: apply CodeMap patch for ${change.filepath}`,
             content,
             branch: branchName,
-            ...(fileSha ? { sha: fileSha } : {}),
+            ...(change.sha ? { sha: change.sha } : {}),
           }),
         });
 

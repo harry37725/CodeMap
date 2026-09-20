@@ -23,7 +23,11 @@ interface FileChange {
 }
 
 interface Hunk {
-  oldStart: number; // 1-based line number in the original file
+  oldStart: number | null; // 1-based line number in the original file, or
+  // null if the model omitted it (this model has repeatedly produced bare
+  // "@@" headers with no line numbers at all — content-based matching
+  // below is the primary mechanism precisely because line numbers can't be
+  // relied on).
   lines: { marker: " " | "+" | "-"; text: string }[];
 }
 
@@ -115,10 +119,15 @@ function parseDiffSections(diff: string): FileDiffSection[] {
       const line = lines[i];
       if (line.startsWith("--- ") || line.startsWith("diff ")) break;
 
-      const hunkHeaderMatch = line.match(/^@@\s*-(\d+)/);
+      // Accept a bare "@@" with no line numbers at all — this model has
+      // repeatedly produced hunk headers with the range info omitted. Any
+      // line starting with "@@" begins a new hunk; the number, if present,
+      // is used as a hint but is never required.
+      const hunkHeaderMatch = line.match(/^@@(?:\s*-(\d+))?/);
       if (hunkHeaderMatch) {
         if (currentHunk) hunks.push(currentHunk);
-        currentHunk = { oldStart: parseInt(hunkHeaderMatch[1], 10), lines: [] };
+        const num = hunkHeaderMatch[1] ? parseInt(hunkHeaderMatch[1], 10) : null;
+        currentHunk = { oldStart: num, lines: [] };
         i++;
         continue;
       }
@@ -140,19 +149,23 @@ function parseDiffSections(diff: string): FileDiffSection[] {
 }
 
 // Apply a file's hunks against its REAL original content, respecting each
-// hunk's claimed position and verifying context/removed lines actually
-// match there before splicing anything in. This replaces the previous
-// approach, which ignored hunk boundaries and line numbers entirely and
-// just concatenated every context/added line found anywhere in the diff —
-// which worked by coincidence for a single full-file hunk, but silently
-// glued unrelated hunks together (or appended an insert-only hunk to the
-// end of an unrelated, otherwise-unchanged reproduction of the file) for
-// any diff with more than one hunk per file.
+// hunk's boundaries and verifying context/removed lines actually match
+// before splicing anything in. This replaces the previous approach, which
+// ignored hunk boundaries and line numbers entirely and just concatenated
+// every context/added line found anywhere in the diff — which worked by
+// coincidence for a single full-file hunk, but silently glued unrelated
+// hunks together (or appended an insert-only hunk to the end of an
+// otherwise-unchanged reproduction of the file) for any diff with more
+// than one hunk per file.
 //
-// A small search window (+/- SEARCH_WINDOW lines) around the hunk's claimed
-// oldStart is used to tolerate minor line-number drift from the model,
-// since LLM-generated line numbers are frequently off by a few lines even
-// when the actual context content is correct.
+// Hunks are matched primarily by CONTENT, not by claimed line number —
+// this model has repeatedly produced hunk headers with the line-number
+// range omitted entirely (bare "@@"), so line numbers are treated as an
+// optional hint (used to narrow the search window when present) rather
+// than a requirement. Hunks are processed in the order they appear in the
+// diff (not sorted by number, since numbers may not exist), and the search
+// cursor only ever moves forward through the file, which keeps multi-hunk
+// diffs correctly ordered regardless of whether line numbers were given.
 const SEARCH_WINDOW = 15;
 
 function applyHunksToContent(
@@ -163,40 +176,51 @@ function applyHunksToContent(
   const resultLines: string[] = [];
   let origIdx = 0; // 0-based cursor into originalLines, monotonically increasing
 
-  // Sort hunks by claimed position so out-of-order hunks in the diff don't
-  // cause us to walk backwards through the original file.
-  const sortedHunks = [...hunks].sort((a, b) => a.oldStart - b.oldStart);
-
-  for (const hunk of sortedHunks) {
+  for (const hunk of hunks) {
     // The first non-added line in the hunk (context or removed) is what we
     // actually search for in the original file — added lines have no
     // counterpart to match against.
     const firstAnchor = hunk.lines.find((l) => l.marker !== "+");
-    const claimedIdx = hunk.oldStart - 1;
 
     let matchIdx = -1;
     if (!firstAnchor) {
       // Pure-insertion hunk (only "+" lines, no context/removed at all) —
-      // trust the claimed line number directly, clamped to file bounds.
+      // there's nothing to content-match against. If a line number was
+      // given, use it (clamped to remain forward of our current cursor);
+      // otherwise the least-wrong default is "right here" — wherever
+      // previous hunks have already advanced the cursor to.
+      const claimedIdx = hunk.oldStart !== null ? hunk.oldStart - 1 : origIdx;
       matchIdx = Math.max(origIdx, Math.min(claimedIdx, originalLines.length));
-    } else {
-      // Search a window around the claimed position for a line matching
-      // the hunk's first anchor line, starting from wherever we already
-      // are in the file (never search backwards past origIdx).
+    } else if (hunk.oldStart !== null) {
+      // Line number given — search a small window around it first (tolerates
+      // minor drift, which is common even when a number IS provided).
+      const claimedIdx = hunk.oldStart - 1;
       const searchStart = Math.max(origIdx, claimedIdx - SEARCH_WINDOW);
       const searchEnd = Math.min(originalLines.length, claimedIdx + SEARCH_WINDOW);
       for (let k = searchStart; k < searchEnd; k++) {
-        if (originalLines[k] === firstAnchor.text) {
-          matchIdx = k;
-          break;
+        if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; }
+      }
+      // Fall through to a full forward scan if the windowed search missed —
+      // a wildly wrong line number shouldn't fail a hunk whose content is
+      // genuinely findable elsewhere in the file.
+      if (matchIdx === -1) {
+        for (let k = origIdx; k < originalLines.length; k++) {
+          if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; }
         }
+      }
+    } else {
+      // No line number at all — scan forward from the current cursor for
+      // the first line matching the hunk's anchor content.
+      for (let k = origIdx; k < originalLines.length; k++) {
+        if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; }
       }
     }
 
     if (matchIdx === -1) {
+      const posDesc = hunk.oldStart !== null ? `claiming to start near original line ${hunk.oldStart}` : "with no line number given";
       return {
         content: "",
-        error: `could not locate hunk claiming to start near original line ${hunk.oldStart} — expected to find "${firstAnchor?.text.slice(0, 80) ?? ""}" within ${SEARCH_WINDOW} lines of that position, but no match was found. The diff may not match the current file content.`,
+        error: `could not locate hunk (${posDesc}) — expected to find "${firstAnchor?.text.slice(0, 80) ?? ""}" somewhere at or after the current position in the file, but no match was found. The diff may not match the current file content.`,
       };
     }
 

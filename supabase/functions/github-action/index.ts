@@ -166,6 +166,30 @@ function parseDiffSections(diff: string): FileDiffSection[] {
 // diff (not sorted by number, since numbers may not exist), and the search
 // cursor only ever moves forward through the file, which keeps multi-hunk
 // diffs correctly ordered regardless of whether line numbers were given.
+// Describes exactly where two strings diverge, for error messages. Simply
+// truncating both to the first N characters (the previous approach) can
+// show two IDENTICAL-looking previews when the real difference occurs past
+// the truncation point — which is exactly what happened with a long single-
+// line JSX tag, making a genuine mismatch look like a false-positive bug
+// report. This finds the actual first differing character and centers the
+// shown window on it, so the real discrepancy is always visible.
+function describeMismatch(actual: string, expected: string): string {
+  let i = 0;
+  const minLen = Math.min(actual.length, expected.length);
+  while (i < minLen && actual[i] === expected[i]) i++;
+  const windowStart = Math.max(0, i - 30);
+  const windowLen = 100;
+  const actualSnip = actual.slice(windowStart, windowStart + windowLen);
+  const expectedSnip = expected.slice(windowStart, windowStart + windowLen);
+  const pointer = " ".repeat(Math.min(i - windowStart, windowLen)) + "^";
+  return (
+    `first difference at character ${i} (line lengths: file=${actual.length}, diff=${expected.length}):\n` +
+    `  file:     "${actualSnip}"\n` +
+    `  diff:     "${expectedSnip}"\n` +
+    `            ${pointer}`
+  );
+}
+
 const SEARCH_WINDOW = 15;
 
 function applyHunksToContent(
@@ -233,7 +257,7 @@ function applyHunksToContent(
         if (originalLines[origIdx] !== hLine.text) {
           return {
             content: "",
-            error: `context line mismatch at original line ${origIdx + 1}: file has "${(originalLines[origIdx] ?? "<end of file>").slice(0, 80)}", diff expected "${hLine.text.slice(0, 80)}".`,
+            error: `context line mismatch at original line ${origIdx + 1}: ${describeMismatch(originalLines[origIdx] ?? "<end of file>", hLine.text)}`,
           };
         }
         resultLines.push(hLine.text);
@@ -242,7 +266,7 @@ function applyHunksToContent(
         if (originalLines[origIdx] !== hLine.text) {
           return {
             content: "",
-            error: `removed-line mismatch at original line ${origIdx + 1}: file has "${(originalLines[origIdx] ?? "<end of file>").slice(0, 80)}", diff expected to remove "${hLine.text.slice(0, 80)}".`,
+            error: `removed-line mismatch at original line ${origIdx + 1}: ${describeMismatch(originalLines[origIdx] ?? "<end of file>", hLine.text)}`,
           };
         }
         origIdx++; // consumed from original, not carried into result

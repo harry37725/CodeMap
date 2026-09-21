@@ -866,33 +866,29 @@ Deno.serve(async (req: Request) => {
 
           if (fetched && matchedRange) {
             // Pad the matched region with context lines on both sides.
-            // Use up to ~40% of remaining budget for context padding so
-            // the LLM sees surrounding code, but don't starve other files.
-            const contextBudget = Math.floor(remaining * 0.4);
-            const matchLen = matchedRange.end_line - matchedRange.start_line + 1;
-            const padding = Math.max(0, Math.floor((contextBudget - matchLen) / 2));
-            const windowStart = Math.max(0, matchedRange.start_line - 1 - padding);
-            const windowEnd = Math.min(fileLines.length, matchedRange.end_line + padding);
+            // Use a fixed number of context lines (not a char budget) so
+            // the window is predictable and the padding math is in lines,
+            // not a confused mix of chars and lines.
+            const CONTEXT_LINES = 40;
+            const windowStart = Math.max(0, matchedRange.start_line - 1 - CONTEXT_LINES);
+            const windowEnd = Math.min(fileLines.length, matchedRange.end_line + CONTEXT_LINES);
             const windowLines = fileLines.slice(windowStart, windowEnd);
-            // Prefix each line with its real line number so the LLM can
-            // produce @@ hunk headers with correct line numbers.
-            const numbered = windowLines.map((l, idx) => {
-              const lineNum = windowStart + idx + 1;
-              return `${String(lineNum).padStart(4, " ")}  ${l}`;
-            });
-            windowSection = `--- ${filepath} [contiguous window, lines ${windowStart + 1}-${windowEnd}, REAL file content with line numbers] ---\n${numbered.join("\n")}`;
+            // Send raw file content WITHOUT per-line number prefixes.
+            // Per-line prefixes confuse the LLM into including them in
+            // diff context lines, which then fails validation because
+            // the real file doesn't have those prefixes. Instead, note
+            // the starting line in the section header so the LLM can
+            // compute @@ hunk headers.
+            const truncatedLines = windowLines.slice(0, Math.floor(remaining / 40));
+            windowSection = `--- ${filepath} [contiguous window, lines ${windowStart + 1}-${windowStart + truncatedLines.length} of the REAL file] ---\n${truncatedLines.join("\n")}`;
             windowChars += windowSection.length;
-            console.log(`[propose_fix] ${filepath}: sent contiguous window lines ${windowStart + 1}-${windowEnd} (${windowChars} chars) around matched region ${matchedRange.start_line}-${matchedRange.end_line}`);
+            console.log(`[propose_fix] ${filepath}: sent contiguous window lines ${windowStart + 1}-${windowStart + truncatedLines.length} (${windowChars} chars) around matched region ${matchedRange.start_line}-${matchedRange.end_line}`);
           } else if (fetched && !matchedRange) {
             // No specific matched range — send the first N lines of the
             // real file (imports + top of file body) as a window.
             const windowEnd = Math.min(fileLines.length, Math.floor(remaining / 80));
             const windowLines = fileLines.slice(0, windowEnd);
-            const numbered = windowLines.map((l, idx) => {
-              const lineNum = idx + 1;
-              return `${String(lineNum).padStart(4, " ")}  ${l}`;
-            });
-            windowSection = `--- ${filepath} [contiguous window, lines 1-${windowEnd}, REAL file content with line numbers] ---\n${numbered.join("\n")}`;
+            windowSection = `--- ${filepath} [contiguous window, lines 1-${windowEnd} of the REAL file] ---\n${windowLines.join("\n")}`;
             windowChars += windowSection.length;
             console.log(`[propose_fix] ${filepath}: no matched range, sent top ${windowEnd} lines (${windowChars} chars)`);
           } else {
@@ -942,7 +938,7 @@ Deno.serve(async (req: Request) => {
         "3. Do NOT use placeholder text like '...' or '/* rest of code */' inside any code line of the diff. Every line must be complete, real, applicable code.\n" +
         "4. Only add (+) lines that are genuinely new. Only remove (-) lines that verbatim exist in the file. Context lines (space prefix) must be copied exactly from the source.\n" +
         "5. If you need to reference existing imports, declarations, or state variables, look at the actual code provided above — do not guess what might be there.\n" +
-        "6. The code context may include line numbers (as '  NNN  content' format). Use these line numbers to produce correct @@ hunk headers. The @@ header's first number is the starting line in the original file, the second is the number of lines in the original (context + removed). Strip the line number prefix when writing diff lines — diff lines start with ' ', '+', or '-', not with a number.\n" +
+        "6. The code context may show a CONTIGUOUS WINDOW of the file (not the full file), with the line range noted in the section header (e.g. 'lines 50-130 of the REAL file'). Use these line numbers to produce correct @@ hunk headers. The @@ header's first number is the starting line in the original file, the second is the number of lines in the original (context + removed).\n" +
         "7. If the code context shows a CONTIGUOUS WINDOW of the file (not the full file), your diff's context lines MUST come from within that window. Do not reference lines outside the shown window as context lines.\n\n" +
         "After the diff, provide a brief reasoning section explaining what you changed and why.\n\n" +
         "Format your response EXACTLY as:\n" +

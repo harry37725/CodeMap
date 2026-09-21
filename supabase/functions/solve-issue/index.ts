@@ -12,7 +12,7 @@ const MAX_TEXT_CHARS = 2000;
 const MAX_CHUNK_CHARS = 800;
 const MAX_ISSUE_CHARS = 1500;
 const MAX_CODE_BLOCK_CHARS = 1200;
-const MAX_TOTAL_CODE_CHARS = 4000;
+const MAX_TOTAL_CODE_CHARS = 12000;
 
 // Stage 4 uses a stronger model, configurable via env. Falls back to the same model as chat.
 const FIX_MODEL = Deno.env.get("ISSUE_SOLVER_FIX_MODEL") || "openai/gpt-oss-120b";
@@ -168,7 +168,7 @@ async function callLLMWithMeta(
 
 // ─── propose_fix helpers (Stage 4) ──────────────────────────────────────
 
-const MAX_FULL_FILE_CHARS = 6000;
+const MAX_FULL_FILE_CHARS = 12000;
 const MAX_IMPORT_BLOCK_LINES = 60;
 const DIFF_VALIDATION_THRESHOLD = 0.4;
 
@@ -840,40 +840,95 @@ Deno.serve(async (req: Request) => {
           totalCodeChars += reconstructed.length;
           console.log(`[propose_fix] ${filepath}: sent full file (${reconstructed.length} chars)`);
         } else {
+          // The file is too large to send whole. Send a CONTIGUOUS window
+          // of the real file around the matched region, plus the import
+          // block. This is critical: sending fragmented stored chunks
+          // (with "lines X-Y not available" gaps between them) leaves the
+          // LLM without the surrounding context it needs to anchor a diff
+          // — it literally cannot see the lines around the change site,
+          // so it can't produce context lines that match the real file.
+          // A contiguous window with real line numbers gives the LLM
+          // exactly what it needs to produce an applicable diff.
           const importBlock = extractImportBlock(reconstructed);
           const importSection = importBlock
             ? `--- ${filepath} (imports/declarations, top of file, VERBATIM) ---\n${importBlock}\n`
             : "";
 
           const matchedRange = matchedRangeByPath.get(filepath);
-          const isMatched = (c: FixChunkRow) =>
-            matchedRange && c.start_line <= matchedRange.end_line && c.end_line >= matchedRange.start_line;
-          const orderedChunks = matchedRange
-            ? [...chunks].sort((a, b) => (isMatched(b) ? 1 : 0) - (isMatched(a) ? 1 : 0))
-            : chunks;
+          const fileLines = reconstructed.split("\n");
 
-          const chunkSections: string[] = [];
-          let chunkChars = importBlock.length;
-          let includedMatchedChunk = false;
-          for (const c of orderedChunks) {
-            if (chunkChars >= remaining) break;
-            const chunkText = c.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining - chunkChars));
-            chunkSections.push(
-              `--- ${filepath} [lines ${c.start_line}-${c.end_line}] (${c.chunk_type}: ${c.name || "anonymous"}) ---\n${chunkText}`
-            );
-            chunkChars += chunkText.length;
-            if (isMatched(c)) includedMatchedChunk = true;
-          }
-          if (matchedRange && !includedMatchedChunk) {
-            console.log(`[propose_fix] WARNING: ${filepath} — matched region (lines ${matchedRange.start_line}-${matchedRange.end_line}) did NOT fit in budget even with priority ordering`);
+          // Determine the contiguous window around the matched region.
+          // If we have real file content, extract a generous window;
+          // if not (chunk reconstruction fallback), the line numbers
+          // won't be reliable, so fall back to the old chunk approach.
+          let windowSection = "";
+          let windowChars = importBlock.length;
+
+          if (fetched && matchedRange) {
+            // Pad the matched region with context lines on both sides.
+            // Use up to ~40% of remaining budget for context padding so
+            // the LLM sees surrounding code, but don't starve other files.
+            const contextBudget = Math.floor(remaining * 0.4);
+            const matchLen = matchedRange.end_line - matchedRange.start_line + 1;
+            const padding = Math.max(0, Math.floor((contextBudget - matchLen) / 2));
+            const windowStart = Math.max(0, matchedRange.start_line - 1 - padding);
+            const windowEnd = Math.min(fileLines.length, matchedRange.end_line + padding);
+            const windowLines = fileLines.slice(windowStart, windowEnd);
+            // Prefix each line with its real line number so the LLM can
+            // produce @@ hunk headers with correct line numbers.
+            const numbered = windowLines.map((l, idx) => {
+              const lineNum = windowStart + idx + 1;
+              return `${String(lineNum).padStart(4, " ")}  ${l}`;
+            });
+            windowSection = `--- ${filepath} [contiguous window, lines ${windowStart + 1}-${windowEnd}, REAL file content with line numbers] ---\n${numbered.join("\n")}`;
+            windowChars += windowSection.length;
+            console.log(`[propose_fix] ${filepath}: sent contiguous window lines ${windowStart + 1}-${windowEnd} (${windowChars} chars) around matched region ${matchedRange.start_line}-${matchedRange.end_line}`);
+          } else if (fetched && !matchedRange) {
+            // No specific matched range — send the first N lines of the
+            // real file (imports + top of file body) as a window.
+            const windowEnd = Math.min(fileLines.length, Math.floor(remaining / 80));
+            const windowLines = fileLines.slice(0, windowEnd);
+            const numbered = windowLines.map((l, idx) => {
+              const lineNum = idx + 1;
+              return `${String(lineNum).padStart(4, " ")}  ${l}`;
+            });
+            windowSection = `--- ${filepath} [contiguous window, lines 1-${windowEnd}, REAL file content with line numbers] ---\n${numbered.join("\n")}`;
+            windowChars += windowSection.length;
+            console.log(`[propose_fix] ${filepath}: no matched range, sent top ${windowEnd} lines (${windowChars} chars)`);
+          } else {
+            // Fallback: chunk reconstruction (line numbers unreliable).
+            // Send the chunks we have, prioritizing the matched region.
+            const isMatched = (c: FixChunkRow) =>
+              matchedRange && c.start_line <= matchedRange.end_line && c.end_line >= matchedRange.start_line;
+            const orderedChunks = matchedRange
+              ? [...chunks].sort((a, b) => (isMatched(b) ? 1 : 0) - (isMatched(a) ? 1 : 0))
+              : chunks;
+
+            const chunkSections: string[] = [];
+            let chunkChars = importBlock.length;
+            let includedMatchedChunk = false;
+            for (const c of orderedChunks) {
+              if (chunkChars >= remaining) break;
+              const chunkText = c.code.slice(0, Math.min(MAX_CODE_BLOCK_CHARS, remaining - chunkChars));
+              chunkSections.push(
+                `--- ${filepath} [lines ${c.start_line}-${c.end_line}] (${c.chunk_type}: ${c.name || "anonymous"}) ---\n${chunkText}`
+              );
+              chunkChars += chunkText.length;
+              if (isMatched(c)) includedMatchedChunk = true;
+            }
+            if (matchedRange && !includedMatchedChunk) {
+              console.log(`[propose_fix] WARNING: ${filepath} — matched region (lines ${matchedRange.start_line}-${matchedRange.end_line}) did NOT fit in budget even with priority ordering`);
+            }
+            windowSection = chunkSections.join("\n\n");
+            windowChars = chunkChars;
+            console.log(`[propose_fix] ${filepath}: chunk reconstruction fallback, sent import block (${importBlock.length} chars) + ${chunkSections.length} chunks (${chunkChars} chars total), matched region included: ${includedMatchedChunk}`);
           }
 
           codeBlocks.push(
-            `=== FILE: ${filepath} (partial — imports + relevant chunks) ===\n` +
-            `${importSection}\n${chunkSections.join("\n\n")}`
+            `=== FILE: ${filepath} (partial — imports + contiguous window around the relevant region) ===\n` +
+            `${importSection}\n${windowSection}`
           );
-          totalCodeChars += chunkChars;
-          console.log(`[propose_fix] ${filepath}: sent import block (${importBlock.length} chars) + ${chunkSections.length} chunks (${chunkChars} chars total), matched region included: ${includedMatchedChunk}`);
+          totalCodeChars += windowChars;
         }
       }
 
@@ -886,7 +941,9 @@ Deno.serve(async (req: Request) => {
         "2. Every context line (lines starting with a space) and every removed line (lines starting with -) in your diff MUST match the real file content shown above, character for character. Do NOT paraphrase, reconstruct, or invent existing code.\n" +
         "3. Do NOT use placeholder text like '...' or '/* rest of code */' inside any code line of the diff. Every line must be complete, real, applicable code.\n" +
         "4. Only add (+) lines that are genuinely new. Only remove (-) lines that verbatim exist in the file. Context lines (space prefix) must be copied exactly from the source.\n" +
-        "5. If you need to reference existing imports, declarations, or state variables, look at the actual code provided above — do not guess what might be there.\n\n" +
+        "5. If you need to reference existing imports, declarations, or state variables, look at the actual code provided above — do not guess what might be there.\n" +
+        "6. The code context may include line numbers (as '  NNN  content' format). Use these line numbers to produce correct @@ hunk headers. The @@ header's first number is the starting line in the original file, the second is the number of lines in the original (context + removed). Strip the line number prefix when writing diff lines — diff lines start with ' ', '+', or '-', not with a number.\n" +
+        "7. If the code context shows a CONTIGUOUS WINDOW of the file (not the full file), your diff's context lines MUST come from within that window. Do not reference lines outside the shown window as context lines.\n\n" +
         "After the diff, provide a brief reasoning section explaining what you changed and why.\n\n" +
         "Format your response EXACTLY as:\n" +
         "~~~diff\n<unified diff here>\n~~~\n\n## Reasoning\n<your reasoning here>";

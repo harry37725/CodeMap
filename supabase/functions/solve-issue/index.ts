@@ -100,6 +100,27 @@ async function callLLM(
 // content-matching validation alone does not catch truncation — it needs
 // to be checked separately, and as early as possible, so a broken diff
 // never reaches the user for approval in the first place.
+// Groq's TPM (tokens-per-minute) rate limit is per-org, shared across every
+// call this function makes (Locate's explanation call and Fix's diff
+// generation, including its own retries) within the same rolling minute.
+// Groq's 429 response tells us exactly how long to wait — parsed from
+// either the Retry-After header or, if absent, the "Please try again in
+// Ns" text in the error body — so we wait that long and retry automatically
+// instead of failing the whole request over what's usually a very short,
+// self-resolving wait.
+const MAX_RATE_LIMIT_RETRIES = 2;
+
+function parseRetryDelaySeconds(res: Response, bodyText: string): number {
+  const headerVal = res.headers.get("retry-after");
+  if (headerVal) {
+    const n = parseFloat(headerVal);
+    if (!isNaN(n)) return n;
+  }
+  const match = bodyText.match(/try again in\s+([\d.]+)s/i);
+  if (match) return parseFloat(match[1]);
+  return 5; // fallback if we can't parse a suggested delay
+}
+
 async function callLLMWithMeta(
   systemPrompt: string,
   userPrompt: string,
@@ -107,30 +128,42 @@ async function callLLMWithMeta(
   model: string,
   maxTokens = 2048
 ): Promise<{ content: string; finishReason: string | null }> {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      max_completion_tokens: maxTokens,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
-  if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`LLM API failed (${res.status}): ${detail.slice(0, 300)}`);
+  for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt++) {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        max_completion_tokens: maxTokens,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+
+    if (res.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
+      const bodyText = await res.text();
+      const waitSeconds = parseRetryDelaySeconds(res, bodyText);
+      console.log(`[callLLM] rate limited (429), waiting ${waitSeconds.toFixed(1)}s before retry ${attempt + 1}/${MAX_RATE_LIMIT_RETRIES}`);
+      await new Promise((r) => setTimeout(r, Math.ceil(waitSeconds * 1000) + 500)); // +500ms safety margin
+      continue;
+    }
+
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new Error(`LLM API failed (${res.status}): ${detail.slice(0, 300)}`);
+    }
+    const data = await res.json();
+    return {
+      content: data.choices?.[0]?.message?.content || "",
+      finishReason: data.choices?.[0]?.finish_reason ?? null,
+    };
   }
-  const data = await res.json();
-  return {
-    content: data.choices?.[0]?.message?.content || "",
-    finishReason: data.choices?.[0]?.finish_reason ?? null,
-  };
+  throw new Error("LLM API failed: exceeded rate-limit retries");
 }
 
 // ─── propose_fix helpers (Stage 4) ──────────────────────────────────────
@@ -265,6 +298,123 @@ function correctDiffPaths(diff: string, realPath: string): string {
 // model actually used.
 const DIFF_BLOCK_RE = /(?:```|~~~)diff\n([\s\S]*?)(?:```|~~~)/;
 const REASONING_RE = /##\s*Reasoning\s*\n([\s\S]*?)$/;
+
+// ─── Hunk-aware apply-check (ported from github-action's real applier) ────
+// validateDiffAgainstFile above only checks that each individual line
+// EXISTS somewhere in the file — it doesn't check that the hunk's lines
+// are in the correct SEQUENTIAL order relative to each other, which is
+// exactly what github-action's real applier requires at commit time. A
+// diff can pass validateDiffAgainstFile (every line individually real)
+// and still fail to apply (the lines aren't in that order at that spot),
+// which is exactly what happened: the applier caught it, but only at
+// Fork & Push — several steps after the user already approved it. Running
+// the SAME check here means a diff that can't actually apply is caught
+// and retried before it's ever shown for approval.
+interface DiffHunk {
+  oldStart: number | null;
+  lines: { marker: " " | "+" | "-"; text: string }[];
+}
+interface DiffFileSection {
+  filepath: string;
+  hunks: DiffHunk[];
+}
+
+function parseDiffSectionsForCheck(diff: string): DiffFileSection[] {
+  const lines = diff.split("\n");
+  const sections: DiffFileSection[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    let minusIdx = -1;
+    for (let j = i; j < lines.length; j++) {
+      if (lines[j].startsWith("--- ")) { minusIdx = j; break; }
+    }
+    if (minusIdx === -1) break;
+    const plusIdx = minusIdx + 1;
+    if (plusIdx >= lines.length || !lines[plusIdx].startsWith("+++ ")) { i = minusIdx + 1; continue; }
+    let filepath = lines[plusIdx].slice(4).trim();
+    if (filepath.startsWith("b/")) filepath = filepath.slice(2);
+    i = plusIdx + 1;
+    const hunks: DiffHunk[] = [];
+    let currentHunk: DiffHunk | null = null;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.startsWith("--- ") || line.startsWith("diff ")) break;
+      const m = line.match(/^@@(?:\s*-(\d+))?/);
+      if (m) {
+        if (currentHunk) hunks.push(currentHunk);
+        currentHunk = { oldStart: m[1] ? parseInt(m[1], 10) : null, lines: [] };
+        i++; continue;
+      }
+      if (currentHunk) {
+        if (line.startsWith(" ")) currentHunk.lines.push({ marker: " ", text: line.slice(1) });
+        else if (line.startsWith("+")) currentHunk.lines.push({ marker: "+", text: line.slice(1) });
+        else if (line.startsWith("-")) currentHunk.lines.push({ marker: "-", text: line.slice(1) });
+      }
+      i++;
+    }
+    if (currentHunk) hunks.push(currentHunk);
+    sections.push({ filepath, hunks });
+  }
+  return sections;
+}
+
+const CHECK_SEARCH_WINDOW = 15;
+
+function tryApplyHunks(original: string, hunks: DiffHunk[]): { ok: boolean; error?: string } {
+  const originalLines = original.split("\n");
+  let origIdx = 0;
+  for (const hunk of hunks) {
+    const firstAnchor = hunk.lines.find((l) => l.marker !== "+");
+    let matchIdx = -1;
+    if (!firstAnchor) {
+      const claimedIdx = hunk.oldStart !== null ? hunk.oldStart - 1 : origIdx;
+      matchIdx = Math.max(origIdx, Math.min(claimedIdx, originalLines.length));
+    } else if (hunk.oldStart !== null) {
+      const claimedIdx = hunk.oldStart - 1;
+      const searchStart = Math.max(origIdx, claimedIdx - CHECK_SEARCH_WINDOW);
+      const searchEnd = Math.min(originalLines.length, claimedIdx + CHECK_SEARCH_WINDOW);
+      for (let k = searchStart; k < searchEnd; k++) { if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; } }
+      if (matchIdx === -1) { for (let k = origIdx; k < originalLines.length; k++) { if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; } } }
+    } else {
+      for (let k = origIdx; k < originalLines.length; k++) { if (originalLines[k] === firstAnchor.text) { matchIdx = k; break; } }
+    }
+    if (matchIdx === -1) {
+      return { ok: false, error: `could not locate a hunk anchored on "${firstAnchor?.text.slice(0, 100) ?? ""}"` };
+    }
+    origIdx = matchIdx;
+    for (const hLine of hunk.lines) {
+      if (hLine.marker === " " || hLine.marker === "-") {
+        if (originalLines[origIdx] !== hLine.text) {
+          return {
+            ok: false,
+            error: `at original line ${origIdx + 1}, file has "${(originalLines[origIdx] ?? "<end of file>").slice(0, 100)}" but the diff expected "${hLine.text.slice(0, 100)}" there`,
+          };
+        }
+        origIdx++;
+      }
+    }
+  }
+  return { ok: true };
+}
+
+// Checks whether a diff would actually apply cleanly against the real file
+// contents already fetched for this request. Returns a description of the
+// first failure found, or null if every file's hunks apply successfully.
+function checkDiffApplies(diff: string, fileContents: Map<string, string>): string | null {
+  const sections = parseDiffSectionsForCheck(diff);
+  for (const section of sections) {
+    const original = fileContents.get(section.filepath);
+    if (original === undefined) continue; // file not in our fetched set — can't check, don't block on it
+    if (section.hunks.length === 0) {
+      return `${section.filepath}: could not parse any hunks from the diff (malformed "@@" header)`;
+    }
+    const result = tryApplyHunks(original, section.hunks);
+    if (!result.ok) {
+      return `${section.filepath}: ${result.error}`;
+    }
+  }
+  return null;
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -795,13 +945,33 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // Retry once if validation failed OR the response was truncated
-      if (!validationResults.valid || finishReason === "length") {
-        const retryReason = finishReason === "length" ? "the response was truncated by the token limit" : `it failed content validation (matchRatio=${validationResults.matchRatio.toFixed(2)})`;
+      // Also check whether the diff would actually APPLY cleanly — this is
+      // a stricter, different check than validateDiffAgainstFile above,
+      // which only confirms each line exists somewhere in the file, not
+      // that the hunk's lines are in the correct sequence relative to each
+      // other. A diff can pass the line-existence check and still fail to
+      // apply. Running the same check github-action uses at commit time
+      // here means that failure is caught before the user ever approves
+      // the diff, instead of several steps later at Fork & Push.
+      let applyError: string | null = checkDiffApplies(diff, fileContents);
+      if (applyError) console.log(`[propose_fix] diff would NOT apply cleanly: ${applyError}`);
+
+      // Retry once if validation failed, the diff wouldn't actually apply,
+      // or the response was truncated
+      if (!validationResults.valid || applyError || finishReason === "length") {
+        const retryReason = finishReason === "length"
+          ? "the response was truncated by the token limit"
+          : applyError
+          ? `the diff would not actually apply cleanly (${applyError})`
+          : `it failed content validation (matchRatio=${validationResults.matchRatio.toFixed(2)})`;
         console.log(`[propose_fix] first attempt needs retry: ${retryReason}`);
         const retryNote = finishReason === "length"
           ? `\n\n## IMPORTANT: Your previous response was cut off before it finished (you ran out of output length).\n` +
             `Please regenerate the diff more concisely — use minimal context lines per hunk (2-3 lines is enough), and do not restate large unchanged blocks. Make sure your diff and reasoning are fully complete this time, ending with a properly closed code fence.`
+          : applyError
+          ? `\n\n## IMPORTANT: Your previous diff attempt does not apply cleanly to the real file: ${applyError}\n` +
+            `This means the sequence of lines in your hunk does not match how those lines actually appear in the real file above, even though the individual lines may be real. ` +
+            `Please regenerate the diff, copying each hunk's context and removed lines EXACTLY as they appear, in the EXACT order they appear, directly from the real file content shown above — do not reorder, skip, or reconstruct lines from memory.`
           : `\n\n## IMPORTANT: Your previous diff attempt did NOT match the real file content.\n` +
             `The following lines in your diff did not exist in the real file:\n` +
             validationResults.unmatchedSample.map((l) => `  - "${l.slice(0, 100)}"`).join("\n") + "\n\n" +
@@ -830,6 +1000,8 @@ Deno.serve(async (req: Request) => {
           validationResults = validateDiffAgainstFile(diff, fileContents.get(filePaths[0])!);
           console.log(`[propose_fix] retry diff validation: matchRatio=${validationResults.matchRatio.toFixed(2)} valid=${validationResults.valid}`);
         }
+        applyError = checkDiffApplies(diff, fileContents);
+        if (applyError) console.log(`[propose_fix] retry diff STILL would not apply cleanly: ${applyError}`);
       }
 
       // If still truncated after the retry, surface a clear, specific error
@@ -847,6 +1019,19 @@ Deno.serve(async (req: Request) => {
       // If still invalid after retry, surface a clear error
       if (!validationResults.valid) {
         const msg = `Unable to generate a diff that matches the actual file content (match ratio: ${(validationResults.matchRatio * 100).toFixed(0)}%). The model may be hallucinating file structure. Please try rephrasing the issue or providing more specific details about which file and function to modify.`;
+        console.error(`[propose_fix] ${msg}`);
+        return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      // If the diff still won't actually apply after the retry, don't let
+      // it reach the user for approval — this is exactly the gap that let
+      // an unapplicable diff get approved and only fail several steps
+      // later at Fork & Push.
+      if (applyError) {
+        const msg = `Unable to generate a diff that applies cleanly to the real file (${applyError}). The model produced lines that individually exist in the file but not in the right sequence. Please try rephrasing the issue, or narrowing it to a smaller, more specific change.`;
         console.error(`[propose_fix] ${msg}`);
         return new Response(JSON.stringify({ error: msg, diff: null, reasoning }), {
           status: 422,

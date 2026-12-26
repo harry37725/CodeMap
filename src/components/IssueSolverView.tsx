@@ -20,6 +20,7 @@ import {
   Clock,
   Settings2,
 } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import {
   analyzeRepo,
   buildGraph,
@@ -78,6 +79,7 @@ export default function IssueSolverView({
   onHome: () => void;
   onOpenRepo?: (repoId: string) => void;
 }) {
+  const { user } = useAuth();
   const [stage, setStage] = useState<Stage>("input");
   const [repoUrl, setRepoUrl] = useState("");
   const [repoId, setRepoId] = useState<string | null>(null);
@@ -89,12 +91,17 @@ export default function IssueSolverView({
   // the Issue Solver doesn't have its own per-issue history store yet, so
   // this reuses the one real history source that exists).
   const [history, setHistory] = useState<Repo[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const loadHistory = useCallback(async () => {
+    if (!user) return;
     try {
-      const h = await fetchHistory();
+      const h = await fetchHistory(user.id);
       setHistory(h);
-    } catch { /* ignore */ }
-  }, []);
+      setHistoryError(null);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Couldn't load your history.");
+    }
+  }, [user]);
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
@@ -311,10 +318,12 @@ export default function IssueSolverView({
           </button>
         </div>
         <div className="codemap-history-head">
-          <Clock className="w-4 h-4" /> MY ISSUE HISTORY
+          <Clock className="w-4 h-4" /> YOUR HISTORY
         </div>
         <div className="codemap-history-list">
-          {history.length === 0 ? (
+          {historyError ? (
+            <p className="codemap-history-empty">{historyError}</p>
+          ) : history.length === 0 ? (
             <p className="codemap-history-empty">Your recent analyses will appear here.</p>
           ) : (
             history.map((repo) => (
@@ -337,9 +346,9 @@ export default function IssueSolverView({
       <main className="codemap-workspace">
         <header className="codemap-topbar">
           <div className="codemap-breadcrumb">
-            <span>ISSUE SOLVER</span> / <strong>{STAGE_TITLES[stage]}</strong>
+            <span>ISSUE SOLVER</span><strong>{STAGE_TITLES[stage]}</strong>
           </div>
-          <button className="codemap-account">◯</button>
+          <div className="codemap-profile"><span className="codemap-profile-email">{user?.email}</span><button className="codemap-account" title={user?.email}>{user?.email.slice(0, 1).toUpperCase() || "U"}</button></div>
         </header>
 
         <div className="codemap-content">

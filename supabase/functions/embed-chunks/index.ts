@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { getAuthenticatedClient } from "../_shared/authenticated-client.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -84,10 +84,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
+    const auth = await getAuthenticatedClient(req);
+    if (auth instanceof Response) return auth;
+    const { client: supabase } = auth;
 
     // Fetch all chunks with null embedding for this repo.
     const { data: chunks, error: chunksErr } = await supabase

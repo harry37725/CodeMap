@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { getAuthenticatedClient } from "../_shared/authenticated-client.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -426,6 +426,10 @@ Deno.serve(async (req: Request) => {
     const action: string | undefined = body.action;
     const sessionId: string | undefined = body.session_id;
 
+    const auth = await getAuthenticatedClient(req);
+    if (auth instanceof Response) return auth;
+    const { client: supabase, user } = auth;
+
     const hfKey = Deno.env.get("HUGGINGFACE_API_KEY");
     const groqKey = Deno.env.get("GROQ_API_KEY");
     if (!hfKey) {
@@ -440,11 +444,6 @@ Deno.serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
 
     // ─── Action: create_session ───────────────────────────────────────────
     if (action === "create_session") {
@@ -503,6 +502,7 @@ Deno.serve(async (req: Request) => {
       const { data: session, error: sessionErr } = await supabase
         .from("issue_solver_sessions")
         .insert({
+          user_id: user.id,
           repo_id,
           github_url,
           issue_number: issue_number || null,
@@ -537,6 +537,7 @@ Deno.serve(async (req: Request) => {
         .from("issue_solver_sessions")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (sessionErr || !session) {
@@ -698,7 +699,8 @@ Deno.serve(async (req: Request) => {
       await supabase
         .from("issue_solver_sessions")
         .update({ analysis, stage: "fix", updated_at: new Date().toISOString() })
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({ analysis }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -718,6 +720,7 @@ Deno.serve(async (req: Request) => {
         .from("issue_solver_sessions")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (sessionErr || !session) {
@@ -1051,7 +1054,8 @@ Deno.serve(async (req: Request) => {
           fix_approved: false,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({ diff, reasoning }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -1070,7 +1074,8 @@ Deno.serve(async (req: Request) => {
       await supabase
         .from("issue_solver_sessions")
         .update({ fix_approved: true, stage: "fork", updated_at: new Date().toISOString() })
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -1090,6 +1095,7 @@ Deno.serve(async (req: Request) => {
         .from("issue_solver_sessions")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (sessionErr || !session) {

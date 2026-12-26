@@ -21,7 +21,8 @@ import {
   Table2,
   Sparkles,
   Wrench,
-  Settings2,
+  LogOut,
+  LockKeyhole,
 } from "lucide-react";
 import {
   analyzeRepo,
@@ -40,6 +41,7 @@ import {
 } from "@/lib/supabase";
 import GraphTab from "@/components/GraphTab";
 import IssueSolverView from "@/components/IssueSolverView";
+import { useAuth } from "@/lib/auth";
 
 type SortKey = "centrality_score" | "filepath" | "in_degree" | "out_degree";
 type SortDir = "asc" | "desc";
@@ -74,6 +76,7 @@ function StatusBadge({ status }: { status: Repo["status"] }) {
 }
 
 export default function App() {
+  const { user, loading: authLoading, error: authError, signOut } = useAuth();
   const [route, setRoute] = useState<
     { name: "home" } | { name: "loading"; repoId: string; url: string } | { name: "results"; repoId: string } | { name: "solver" }
   >({ name: "home" });
@@ -111,6 +114,11 @@ export default function App() {
     setRoute({ name: "solver" });
   }, []);
 
+  if (authLoading) {
+    return <div className="auth-loading"><Loader2 className="animate-spin" />Loading your workspace...</div>;
+  }
+  if (!user) return <AuthView sessionError={authError} />;
+
   if (route.name === "loading") {
     return <LoadingView repoId={route.repoId} url={route.url} onDone={goToResults} onHome={goHome} />;
   }
@@ -120,14 +128,87 @@ export default function App() {
   if (route.name === "solver") {
     return <IssueSolverView onHome={goHome} onOpenRepo={goToResults} />;
   }
-  return <LandingView onAnalyze={(url, repoId) => setRoute({ name: "loading", repoId: repoId ?? "", url })} onOpen={goToResults} onSolve={goSolve} />;
+  return <LandingView user={user} onSignOut={signOut} onAnalyze={(url, repoId) => setRoute({ name: "loading", repoId: repoId ?? "", url })} onOpen={goToResults} onSolve={goSolve} />;
+}
+
+function AuthView({ sessionError }: { sessionError: string | null }) {
+  const { signIn, signUp } = useAuth();
+  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (mode === "sign-in") {
+        await signIn(email.trim(), password);
+      } else {
+        const needsConfirmation = await signUp(email.trim(), password);
+        if (needsConfirmation) {
+          setNotice("Check your email to confirm your account, then sign in.");
+          setMode("sign-in");
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn't authenticate your account.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-page">
+      <section className="auth-card">
+        <a className="auth-brand" href="/" aria-label="CodeMap home">
+          <img src="/icon-192.png" alt="" />
+          <span>CodeMap</span>
+        </a>
+        <div className="auth-intro">
+          <div className="auth-symbol"><LockKeyhole /></div>
+          <p className="auth-eyebrow">YOUR CODEBASE, IN FOCUS</p>
+          <h1>{mode === "sign-in" ? "Welcome back." : "Create your account."}</h1>
+          <p>Sign in to explore your repositories and keep your analysis history in one place.</p>
+        </div>
+        <form className="auth-form" onSubmit={submit}>
+          <label htmlFor="auth-email">Email</label>
+          <input id="auth-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
+          <label htmlFor="auth-password">Password</label>
+          <input id="auth-password" type="password" autoComplete={mode === "sign-in" ? "current-password" : "new-password"} minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" />
+          {sessionError && <p className="auth-error" role="status">{sessionError}</p>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          {notice && <p className="auth-notice" role="status">{notice}</p>}
+          <button type="submit" className="auth-submit" disabled={busy}>
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {busy ? "Please wait..." : mode === "sign-in" ? "Sign in" : "Create account"}
+          </button>
+        </form>
+        <p className="auth-switch">
+          {mode === "sign-in" ? "New to CodeMap?" : "Already have an account?"}{" "}
+          <button type="button" onClick={() => { setMode(mode === "sign-in" ? "sign-up" : "sign-in"); setError(null); setNotice(null); }}>
+            {mode === "sign-in" ? "Create an account" : "Sign in"}
+          </button>
+        </p>
+        <p className="auth-privacy">Your repository history is private to your account.</p>
+      </section>
+    </main>
+  );
 }
 
 function LandingView({
+  user,
+  onSignOut,
   onAnalyze,
   onOpen,
   onSolve,
 }: {
+  user: { id: string; email: string };
+  onSignOut: () => Promise<void>;
   onAnalyze: (url: string, repoId?: string) => void;
   onOpen: (repoId: string) => void;
   onSolve: () => void;
@@ -135,20 +216,30 @@ function LandingView({
   const [url, setUrl] = useState("");
   const [history, setHistory] = useState<Repo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadHistory = useCallback(async () => {
     try {
-      const h = await fetchHistory();
+      const h = await fetchHistory(user.id);
       setHistory(h);
-    } catch {
-      /* ignore */
+      setHistoryError(null);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Couldn't load your history.");
     }
-  }, []);
+  }, [user.id]);
 
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  const handleSignOut = async () => {
+    try {
+      await onSignOut();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't sign out.");
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,16 +260,16 @@ function LandingView({
       <aside className="codemap-sidebar">
         <div className="codemap-brand"><img src="/icon-192.png" alt="" /><span>CodeMap</span><small>CODERASE DASHBOARD</small></div>
         <div className="codemap-rail-nav"><button className="codemap-rail-button active" title="Codebase analysis"><FileCode2 /></button><button onClick={onSolve} className="codemap-rail-button" title="Solve an issue"><Network /></button></div>
-        <div className="codemap-history-head"><Clock className="w-4 h-4" /> MY ISSUE HISTORY</div>
+        <div className="codemap-history-head"><Clock className="w-4 h-4" /> YOUR HISTORY</div>
         <div className="codemap-history-list">
-          {history.length === 0 ? <p className="codemap-history-empty">Your recent analyses will appear here.</p> : history.map((repo) => (
+          {historyError ? <p className="codemap-history-empty">{historyError}</p> : history.length === 0 ? <p className="codemap-history-empty">Your recent analyses will appear here.</p> : history.map((repo) => (
             <button key={repo.id} onClick={() => onOpen(repo.id)} className="codemap-history-card"><strong><FileCode2 /> {shortUrl(repo.github_url)}</strong><span>Repository analysis</span><em>{repo.status}</em></button>
           ))}
         </div>
-        <div className="codemap-sidebar-footer"><button onClick={onSolve} className="codemap-sidebar-action"><Wrench /> Solve an issue</button><button className="codemap-settings"><Settings2 /></button></div>
+        <div className="codemap-sidebar-footer"><button onClick={onSolve} className="codemap-sidebar-action"><Wrench /> Solve an issue</button></div>
       </aside>
       <main className="codemap-workspace">
-        <header className="codemap-topbar"><div className="codemap-breadcrumb"><span>HOME</span> / <strong>GET STARTED</strong></div><button className="codemap-account">◯</button></header>
+        <header className="codemap-topbar"><div className="codemap-breadcrumb"><span>WORKSPACE</span><strong>Overview</strong></div><div className="codemap-profile"><span className="codemap-profile-email">{user.email}</span><button className="codemap-sidebar-action codemap-signout" onClick={() => void handleSignOut()}><LogOut /> Sign out</button><span className="codemap-account">{user.email.slice(0, 1).toUpperCase()}</span></div></header>
         <div className="codemap-content"><div className="codemap-home-grid">
           <section className="codemap-home-card"><Network /><h1>CODEBASE ANALYSIS</h1><p>Analyze a new repository to build a comprehensive dependency graph and explore the codebase through chat and semantic search.</p><form onSubmit={submit} className="w-full"><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/repository" disabled={loading} className="codemap-home-input" /><button type="submit" disabled={loading || !url.trim()} className="codemap-primary-button">{loading ? "Starting Analysis..." : "Start Repo Analysis"}</button></form></section>
           <section className="codemap-home-card"><Wrench /><h1>ISSUE SOLVER</h1><p>Solve existing GitHub issues or bug descriptions. Walks through Location, Fix, Fork, and PR with human approval at every step.</p><button onClick={onSolve} className="codemap-primary-button">Solve an Issue</button></section>
@@ -232,7 +323,7 @@ function LoadingView({ repoId, url, onDone, onHome }: { repoId: string; url: str
   }, [repoId, onDone]);
 
   return (
-    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
+    <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] flex flex-col">
       <header className="border-b border-[#d8dce3]">
         <div className="max-w-5xl mx-auto px-6 py-5 flex items-center gap-2.5">
           <img src="/icon-192.png" alt="" className="w-6 h-6 object-contain" />
@@ -311,7 +402,7 @@ function ResultsView({ repoId, onHome }: { repoId: string; onHome: () => void })
   }, [repoId]);
 
   return (
-    <div className="min-h-screen bg-[#e9e9ec] text-[#263b59] flex flex-col">
+    <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] flex flex-col">
       <header className="border-b border-[#d8dce3]">
         <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-2.5">
           <img src="/icon-192.png" alt="" className="w-6 h-6 object-contain" />

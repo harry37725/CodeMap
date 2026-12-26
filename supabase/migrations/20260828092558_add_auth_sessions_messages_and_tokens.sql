@@ -156,7 +156,7 @@ BEGIN
   ) INTO v_key_exists;
 
   IF NOT v_key_exists THEN
-    v_key := encode(gen_random_bytes(32), 'hex');
+    v_key := encode(extensions.gen_random_bytes(32), 'hex');
     PERFORM vault.create_secret(v_key, 'github_token_key', 'Symmetric key for encrypting GitHub tokens');
   END IF;
 END $$;
@@ -182,7 +182,7 @@ BEGIN
     RAISE EXCEPTION 'Encryption key not found in Vault';
   END IF;
 
-  v_encrypted := pgp_sym_encrypt(p_token, v_key);
+  v_encrypted := extensions.pgp_sym_encrypt(p_token, v_key);
 
   INSERT INTO github_tokens (user_id, encrypted_token, github_login, updated_at)
   VALUES (auth.uid(), v_encrypted, p_github_login, now())
@@ -217,7 +217,7 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  v_decrypted := pgp_sym_decrypt(v_encrypted, v_key);
+  v_decrypted := extensions.pgp_sym_decrypt(v_encrypted, v_key);
   RETURN v_decrypted;
 END;
 $$;

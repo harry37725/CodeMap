@@ -1,23 +1,23 @@
 [functions.analyze-repo]
-verify_jwt = false
+verify_jwt = true
 
 [functions.build-graph]
-verify_jwt = false
+verify_jwt = true
 
 [functions.chat]
-verify_jwt = false
+verify_jwt = true
 
 [functions.chunk-files]
-verify_jwt = false
+verify_jwt = true
 
 [functions.embed-chunks]
-verify_jwt = false
+verify_jwt = true
 
 [functions.generate-onboarding]
-verify_jwt = false
+verify_jwt = true
 
 [functions.github-action]
-verify_jwt = false
+verify_jwt = true
 
 [functions.solve-issue]
-verify_jwt = false
+verify_jwt = true

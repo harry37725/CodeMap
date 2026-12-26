@@ -106,3 +106,37 @@ CREATE POLICY "delete_graph_edges_for_own_repos" ON public.graph_edges
   FOR DELETE TO authenticated USING (EXISTS (
     SELECT 1 FROM public.repos r WHERE r.id = graph_edges.repo_id AND r.user_id = auth.uid()
   ));
+
+DROP POLICY IF EXISTS "anon_select_issue_solver_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "anon_insert_issue_solver_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "anon_update_issue_solver_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "anon_delete_issue_solver_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "Users can select own solver sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "Users can update own solver sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "select_own_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "insert_own_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "update_own_sessions" ON public.issue_solver_sessions;
+DROP POLICY IF EXISTS "delete_own_sessions" ON public.issue_solver_sessions;
+CREATE POLICY "select_own_sessions" ON public.issue_solver_sessions
+  FOR SELECT TO authenticated USING (auth.uid() = user_id);
+CREATE POLICY "insert_own_sessions" ON public.issue_solver_sessions
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "update_own_sessions" ON public.issue_solver_sessions
+  FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "delete_own_sessions" ON public.issue_solver_sessions
+  FOR DELETE TO authenticated USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Anon and authenticated read solver messages" ON public.issue_solver_messages;
+DROP POLICY IF EXISTS "Anon and authenticated insert solver messages" ON public.issue_solver_messages;
+DROP POLICY IF EXISTS "select_own_messages" ON public.issue_solver_messages;
+DROP POLICY IF EXISTS "insert_own_messages" ON public.issue_solver_messages;
+DROP POLICY IF EXISTS "update_own_messages" ON public.issue_solver_messages;
+DROP POLICY IF EXISTS "delete_own_messages" ON public.issue_solver_messages;
+CREATE POLICY "select_own_messages" ON public.issue_solver_messages
+  FOR SELECT TO authenticated USING (auth.uid() = user_id);
+CREATE POLICY "insert_own_messages" ON public.issue_solver_messages
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "update_own_messages" ON public.issue_solver_messages
+  FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "delete_own_messages" ON public.issue_solver_messages
+  FOR DELETE TO authenticated USING (auth.uid() = user_id);

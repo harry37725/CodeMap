@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/banner.svg" width="180" alt="CodeMap">
+<img width="512" height="512" alt="icon-512" src="https://github.com/user-attachments/assets/b12ad1a1-06e1-4290-af1e-14bf663a84a6" />
 
 # CodeMap
 
@@ -43,7 +43,7 @@ CodeMap helps developers understand how their codebase works.
 Start from one workspace to analyze repositories and
 access previous analyses.
 
-![CodeMap Dashboard](docs/images/dashboard.png)
+<img width="1356" height="555" alt="dashboard" src="https://github.com/user-attachments/assets/db434a15-535f-4e9f-8111-79f1bbc8aed1" />
 
 ### Codebase Analysis
 
@@ -61,7 +61,8 @@ having to start from scratch.
 
 Understand which files are important to your architecture.
 
-![File Centrality](docs/images/files-centrality.png)
+![File Centrality](<img width="1389" height="812" alt="files-centrality" src="https://github.com/user-attachments/assets/9b22faa5-770e-4c0c-96ad-c2fe0376eba1" />
+)
 
 CodeMap provides:
 
@@ -82,7 +83,8 @@ Explore your repository visually.
 
 ### Repository Overview
 
-![Dependency Overview](docs/images/graph-overview.png)
+![Dependency Overview](<img width="1100" height="636" alt="graph-overview" src="https://github.com/user-attachments/assets/e1357dd3-13e3-4633-a85e-8fe0fda0503d" />
+)
 
 The dependency graph provides a visual representation
 of relationships between files.
@@ -96,7 +98,8 @@ Use it to:
 
 ### Focused Dependency Exploration
 
-![Focused Dependency Graph](docs/images/graph-focus.png)
+![Focused Dependency Graph](<img width="1100" height="636" alt="graph-focus" src="https://github.com/user-attachments/assets/287e7f5e-5a88-4e16-81be-57c4577382ec" />
+)
 
 Select a file to explore its surrounding dependency network.
 
@@ -126,7 +129,8 @@ Understanding an unfamiliar repository takes time.
 CodeMap can generate an onboarding document that
 explains the project's architecture and important files.
 
-![Generated Onboarding Documentation](docs/images/onboarding-doc.png)
+![Generated Onboarding Documentation](<img width="1389" height="812" alt="onboarding-doc" src="https://github.com/user-attachments/assets/5bfe1457-2e3f-4ea8-b6d3-5c6dd1ba1be5" />
+)
 
 The generated documentation can include:
 
@@ -152,7 +156,8 @@ GitHub issues and preparing potential solutions.
 
 <div align="center">
 
-![Issue Solver Workflow](docs/images/zoom-steps.png)
+![Issue Solver Workflow](<img width="1100" height="113" alt="zoom-steps" src="https://github.com/user-attachments/assets/0a983449-89ad-4d44-ba6b-3067cd18aaa8" />
+)
 
 </div>
 
@@ -182,15 +187,18 @@ Prepare a pull request for review.
 
 ### Issue Solver Interface
 
-![Issue Solver](docs/images/issue-solver.png)
+![Issue Solver](<img width="1185" height="368" alt="issue-solver" src="https://github.com/user-attachments/assets/18d6955e-590a-42d0-be0d-545aa56ca7cc" />
+)
 
 ### Review Actions
 
-![Issue Solver Actions](docs/images/zoom-actions.png)
+![Issue Solver Actions](<img width="1785" height="855" alt="zoom-actions" src="https://github.com/user-attachments/assets/19060239-0849-4945-a765-e1fd76a05586" />
+)
 
 ### Prioritization and Ranking
 
-![Issue Solver Ranking](docs/images/zoom-ranking.png)
+![Issue Solver Ranking](<img width="2230" height="485" alt="zoom-ranking" src="https://github.com/user-attachments/assets/be16ffcd-266a-409d-9a9b-ca7be89fd533" />
+)
 
 **Human approval remains central to the workflow.**
 
@@ -204,7 +212,8 @@ while the user approves progression through each stage.
 CodeMap provides an account-based workspace
 for accessing repository analysis history.
 
-![CodeMap Sign In](docs/images/sign-in.png)
+![CodeMap Sign In](<img width="782" height="822" alt="sign-in" src="https://github.com/user-attachments/assets/878b0ce3-87ca-468a-b0b4-9de62263cc78" />
+)
 
 ---
 

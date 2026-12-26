@@ -31,8 +31,9 @@ async function getAuthenticatedClient(req: Request) {
   return { client, user };
 }
 
-const HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
-const HF_API = `https://router.huggingface.co/hf-inference/models/${HF_MODEL}/pipeline/feature-extraction`;
+const GEMINI_MODEL = "models/gemini-embedding-001";
+const GEMINI_API = `https://generativelanguage.googleapis.com/v1beta/${GEMINI_MODEL}:embedContent`;
+const EMBEDDING_DIMENSIONS = 384;
 const MAX_TEXT_CHARS = 2000;
 const MAX_CHUNK_CHARS = 800;
 const MAX_ISSUE_CHARS = 1500;
@@ -67,39 +68,43 @@ interface GraphEdge {
   target: string;
 }
 
+interface GeminiEmbeddingResponse {
+  embedding?: { values?: number[] };
+}
+
 function l2Normalize(vec: number[]): number[] {
   const norm = Math.sqrt(vec.reduce((a, b) => a + b * b, 0)) || 1;
   return vec.map((v) => v / norm);
 }
 
-function meanPoolTokens(tokenEmbeddings: number[][]): number[] {
-  const dim = tokenEmbeddings[0].length;
-  const sum = new Array(dim).fill(0);
-  for (const tok of tokenEmbeddings) {
-    for (let d = 0; d < dim; d++) sum[d] += tok[d] || 0;
-  }
-  return sum.map((s) => s / tokenEmbeddings.length);
-}
-
 async function embedText(text: string, apiKey: string): Promise<number[]> {
-  const res = await fetch(HF_API, {
+  const res = await fetch(GEMINI_API, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      "x-goog-api-key": apiKey,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ inputs: [text.slice(0, MAX_TEXT_CHARS)], options: { wait_for_model: true } }),
+    body: JSON.stringify({
+      model: GEMINI_MODEL,
+      content: { parts: [{ text: text.slice(0, MAX_TEXT_CHARS) }] },
+      taskType: "CODE_RETRIEVAL_QUERY",
+      outputDimensionality: EMBEDDING_DIMENSIONS,
+    }),
   });
   if (!res.ok) {
     const detail = await res.text();
-    throw new Error(`HF embedding failed (${res.status}): ${detail.slice(0, 200)}`);
+    throw new Error(`Gemini embedding failed (${res.status}): ${detail.slice(0, 300)}`);
   }
-  const data = await res.json();
-  const entry = (data as unknown[])[0] as number[] | number[][];
-  if (!entry || entry.length === 0) return new Array(384).fill(0);
-  const isTokenLevel = Array.isArray(entry[0]);
-  const pooled = isTokenLevel ? meanPoolTokens(entry as number[][]) : (entry as number[]);
-  return l2Normalize(pooled);
+  const data = (await res.json()) as GeminiEmbeddingResponse;
+  const values = data.embedding?.values;
+  if (
+    !values ||
+    values.length !== EMBEDDING_DIMENSIONS ||
+    !values.every(Number.isFinite)
+  ) {
+    throw new Error(`Gemini returned an invalid embedding; expected ${EMBEDDING_DIMENSIONS} finite values`);
+  }
+  return l2Normalize(values);
 }
 
 function vectorLiteral(vec: number[]): string {
@@ -455,10 +460,10 @@ Deno.serve(async (req: Request) => {
     if (auth instanceof Response) return auth;
     const { client: supabase, user } = auth;
 
-    const hfKey = Deno.env.get("HUGGINGFACE_API_KEY");
+    const geminiKey = Deno.env.get("GEMINI_API_KEY");
     const groqKey = Deno.env.get("GROQ_API_KEY");
-    if (!hfKey) {
-      return new Response(JSON.stringify({ error: "HUGGINGFACE_API_KEY secret not configured" }), {
+    if (!geminiKey) {
+      return new Response(JSON.stringify({ error: "GEMINI_API_KEY secret not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -607,7 +612,7 @@ Deno.serve(async (req: Request) => {
       // Embed the issue text
       let issueEmbedding: number[];
       try {
-        issueEmbedding = await embedText(issueText, hfKey);
+        issueEmbedding = await embedText(issueText, geminiKey);
       } catch (embErr) {
         console.error(`[locate] embedText failed for session=${sessionId}: ${embErr.message}`);
         return new Response(JSON.stringify({ error: `Failed to embed issue text: ${embErr.message}` }), {

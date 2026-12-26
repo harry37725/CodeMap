@@ -1,240 +1,291 @@
 <div align="center">
- 
-<img src="docs/images/banner.svg" alt="CodeMap: your codebase, in focus" width="100%">
- 
-![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-1C1C1C?logo=supabase&logoColor=3ECF8E)
-![pgvector](https://img.shields.io/badge/pgvector-4169E1?logo=postgresql&logoColor=white)
-![Groq](https://img.shields.io/badge/LLM-Groq-F55036)
- 
-**[Product Tour](#product-tour)** · **[How It Works](#how-it-works)** · **[Tech Stack](#tech-stack)** · **[Getting Started](#getting-started)**
- 
+
+<img src="docs/images/banner.svg" width="180" alt="CodeMap">
+
+# CodeMap
+
+### Your codebase, in focus.
+
+**Understand repositories visually. Explore dependencies.
+Ask questions about your code. Turn GitHub issues into reviewed pull requests.**
+
+[Explore Repository](https://github.com/harry37725/CodeMap)
+· [Report a Bug](https://github.com/harry37725/CodeMap/issues)
+
 </div>
- 
+
 ---
- 
-CodeMap turns a GitHub repository into a ranked dependency graph, an onboarding guide and a codebase-aware chat. Its Issue Solver then takes a bug all the way to a pull request, with you approving every step.
- 
-## Product Tour
- 
-<p align="center"><a href="#-sign-in">Sign In</a> · <a href="#-dashboard">Dashboard</a> · <a href="#-files-view">Files</a> · <a href="#-graph-view">Graph</a> · <a href="#-onboarding-view">Onboarding</a> · <a href="#-chat-view">Chat</a> · <a href="#-issue-solver-view">Issue Solver</a></p>
- 
-### 🔐 Sign In
- 
-Your repository history stays tied to your account.
- 
-<table>
-<tr>
-<td width="60%" valign="top">
-<h4>Private by account</h4>
-<ul><li>Email and password sign-in</li><li>New users can create an account</li><li>Analysis history is private</li></ul>
-</td>
-<td width="40%" valign="middle"><img src="docs/images/sign-in.png" alt="Sign-in screen" width="100%"></td>
-</tr>
-</table>
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
+## See the whole codebase, not just individual files
+
+CodeMap is a repository intelligence workspace that transforms
+a GitHub repository into an explorable map of its files,
+dependencies, and architectural relationships.
+
+Instead of navigating through hundreds of files manually,
+CodeMap helps developers understand how their codebase works.
+
+### What CodeMap offers
+
+- Interactive repository dependency graphs.
+- File centrality and dependency analysis.
+- Visual exploration of code architecture.
+- AI-powered codebase chat and semantic search.
+- Automated technical onboarding documentation.
+- GitHub issue investigation and resolution.
+- Guided fixes, forks, and pull requests with human approval.
+- Repository analysis history.
+
 ---
- 
-### 🏠 Dashboard
- 
-Two entry points, one place for past work.
- 
-<p align="center"><img src="docs/images/zoom-actions.png" alt="Codebase Analysis and Issue Solver cards" width="100%"></p>
- 
-| Codebase Analysis | Issue Solver |
-|:--|:--|
-| Build a dependency graph, then explore with chat and semantic search | Go from a bug to a pull request with approval at each step |
- 
-<details>
-<summary><b>See the full dashboard with history</b></summary>
-<br>
- 
-<p align="center"><img src="docs/images/dashboard.png" alt="Full dashboard" width="100%"></p>
- 
-</details>
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
+## 1. Repository Dashboard
+
+Start from one workspace to analyze repositories and
+access previous analyses.
+
+![CodeMap Dashboard](docs/images/dashboard.png)
+
+### Codebase Analysis
+
+Enter a GitHub repository URL to analyze its structure
+and generate a dependency graph.
+
+### Analysis History
+
+Return to previously analyzed repositories without
+having to start from scratch.
+
 ---
- 
-### 📊 Files View
- 
-Which files matter most?
- 
-<p align="center"><img src="docs/images/zoom-ranking.png" alt="Top files ranked by centrality" width="100%"></p>
- 
-> **Why PageRank?** `replay_buffer.py` has only **1** dependent but ranks almost level with `ddqn_agent.py`, which has **9**, because its one importer is that highly ranked file.
- 
-<details>
-<summary><b>See the full file table</b></summary>
-<br>
- 
-<p align="center"><img src="docs/images/files-centrality.png" alt="Full file table" width="100%"></p>
- 
-</details>
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
+## 2. File Intelligence and Centrality
+
+Understand which files are important to your architecture.
+
+![File Centrality](docs/images/files-centrality.png)
+
+CodeMap provides:
+
+- File paths.
+- Centrality scores.
+- Number of files depending on each file.
+- Number of dependencies used by each file.
+- Sortable architectural rankings.
+
+Centrality helps identify structurally important files
+and components that may have a wider impact when modified.
+
 ---
- 
-### 🕸️ Graph View
- 
-What depends on what?
- 
-<table>
-<tr>
-<td width="62%" valign="middle"><img src="docs/images/graph-overview.png" alt="Dependency overview" width="100%"></td>
-<td width="38%" valign="top">
-<h4>Overview mode</h4>
-<ul><li>Repository structure as a graph</li><li>Zoom controls</li><li>Click any file to focus on it</li></ul>
-</td>
-</tr>
-</table>
- 
-<table>
-<tr>
-<td width="38%" valign="top">
-<h4>Focus mode</h4>
-<ul><li>Imports on the left</li><li>Dependents on the right</li><li>Counts for both at the top</li></ul>
-</td>
-<td width="62%" valign="middle"><img src="docs/images/graph-focus.png" alt="Focused file view" width="100%"></td>
-</tr>
-</table>
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
+## 3. Interactive Dependency Graph
+
+Explore your repository visually.
+
+### Repository Overview
+
+![Dependency Overview](docs/images/graph-overview.png)
+
+The dependency graph provides a visual representation
+of relationships between files.
+
+Use it to:
+
+- Discover architectural clusters.
+- Understand module relationships.
+- Identify highly connected files.
+- Explore dependencies across the repository.
+
+### Focused Dependency Exploration
+
+![Focused Dependency Graph](docs/images/graph-focus.png)
+
+Select a file to explore its surrounding dependency network.
+
+Understand which files use it and which components
+it depends on.
+
+This makes investigating unfamiliar code much easier.
+
 ---
- 
-### 📘 Onboarding View
- 
-Where should a new engineer start?
- 
-<table>
-<tr>
-<td width="62%" valign="middle"><img src="docs/images/onboarding-doc.png" alt="Onboarding document" width="100%"></td>
-<td width="38%" valign="top">
-<h4>Generated guide</h4>
-<ul><li>Project overview</li><li>Key components ordered by centrality</li><li>One-click regeneration</li></ul>
-</td>
-</tr>
-</table>
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
+## 4. AI-Powered Codebase Chat
+
+Ask questions about your analyzed repository.
+
+CodeMap combines structural dependency information
+with semantic search and conversational exploration.
+
+Use it to investigate unfamiliar modules, understand
+relationships, and locate relevant code.
+
 ---
- 
-### 💬 Chat View
- 
-Ask the codebase in plain language.
- 
-```mermaid
-flowchart LR
-    Q[Your question] --> S[pgvector search] --> C[Relevant code] --> L[LLM] --> A[Answer]
+
+## 5. Automated Onboarding Documentation
+
+Understanding an unfamiliar repository takes time.
+
+CodeMap can generate an onboarding document that
+explains the project's architecture and important files.
+
+![Generated Onboarding Documentation](docs/images/onboarding-doc.png)
+
+The generated documentation can include:
+
+- Project overview.
+- Architectural components.
+- Important source files.
+- File responsibilities.
+- Dependency and centrality information.
+
+Useful for new developers, research projects,
+and understanding existing codebases.
+
+---
+
+## 6. GitHub Issue Solver
+
+Go beyond codebase visualization.
+
+CodeMap provides a guided workflow for investigating
+GitHub issues and preparing potential solutions.
+
+### Six-stage workflow
+
+<div align="center">
+
+![Issue Solver Workflow](docs/images/zoom-steps.png)
+
+</div>
+
+**1. Repository**
+
+Provide the GitHub repository.
+
+**2. Issue**
+
+Select or describe the issue to solve.
+
+**3. Locate**
+
+Identify relevant files and code paths.
+
+**4. Fix**
+
+Prepare a proposed solution.
+
+**5. Fork**
+
+Work in a fork of the repository.
+
+**6. Pull Request**
+
+Prepare a pull request for review.
+
+### Issue Solver Interface
+
+![Issue Solver](docs/images/issue-solver.png)
+
+### Review Actions
+
+![Issue Solver Actions](docs/images/zoom-actions.png)
+
+### Prioritization and Ranking
+
+![Issue Solver Ranking](docs/images/zoom-ranking.png)
+
+**Human approval remains central to the workflow.**
+
+CodeMap assists with investigation and implementation,
+while the user approves progression through each stage.
+
+---
+
+## 7. Account and Repository History
+
+CodeMap provides an account-based workspace
+for accessing repository analysis history.
+
+![CodeMap Sign In](docs/images/sign-in.png)
+
+---
+
+## How CodeMap Fits into Development
+
+```text
+        GitHub Repository
+                |
+                v
+        Codebase Analysis
+                |
+       +--------+--------+
+       |        |        |
+       v        v        v
+     Files    Graph   Onboarding
+       |        |        |
+       +--------+--------+
+                |
+                v
+          Chat & Search
+                |
+                v
+       Understand Codebase
+                |
+                v
+          GitHub Issue
+                |
+                v
+        Locate Relevant Code
+                |
+                v
+           Propose Fix
+                |
+                v
+          Fork Repository
+                |
+                v
+         Create Pull Request
+                |
+                v
+          Human Review
 ```
- 
-<p align="right"><a href="#product-tour">↑ Back to tour</a></p>
- 
+
 ---
- 
-### 🔧 Issue Solver View
- 
-From bug report to pull request, with you in control.
- 
-<p align="center"><img src="docs/images/zoom-steps.png" alt="Six-step tracker" width="100%"></p>
- 
-```mermaid
-flowchart LR
-    A[1. Repo] --> B[2. Issue]
-    B --> C["3. Locate (RAG)"]
-    C --> D["4. Fix (diff review)"]
-    D --> E[5. Fork]
-    E --> F[6. PR]
-```
- 
-| Step | What happens |
-|
-<details>
-<summary><b>See the Issue Solver start screen</b></summary>
-<br>
- 
-<p align="center"><img src="docs/images/issue-solver.png" alt="Issue Solver screen" width="100%"></p>
- 
-</details>
- 
----
- 
-## How It Works
- 
-```mermaid
-flowchart TD
-    U[GitHub repository URL] --> I[Ingest files]
-    I --> D[Build import graph]
-    D --> P[PageRank centrality]
-    I --> V[Embeddings in pgvector]
-    P --> UI[Files and Graph views]
-    P --> O[Onboarding doc generation]
-    V --> R[Retrieval]
-    R --> C[Chat and Issue Solver]
-    O --> L[Groq LLM]
-    C --> L
-```
- 
-## Tech Stack
- 
-| Layer | Technology |
-|---|---|
-| Frontend | React, TypeScript |
-| Backend | Supabase (including Edge Functions) |
-| Vector search | pgvector |
-| LLM inference | Groq API |
-| Ranking | PageRank |
- 
+
 ## Getting Started
- 
-<!-- TODO: verify every command and variable name in this section against the repository -->
- 
-**Prerequisites:** Node.js and npm, the Supabase CLI, a Supabase project and a Groq API key.
- 
-```bash
-git clone https://github.com/harry37725/CodeMap.git
-cd CodeMap
-npm install
-```
- 
-Create a `.env` file with your Supabase project details:
- 
-```env
-VITE_SUPABASE_URL=your-project-url
-VITE_SUPABASE_ANON_KEY=your-anon-key
-```
- 
-Set up the backend:
- 
-```bash
-supabase link --project-ref your-project-ref
-supabase db push
-supabase secrets set GROQ_API_KEY=your-groq-key
-supabase functions deploy
-```
- 
-Start the app:
- 
-```bash
-npm run dev
-```
- 
-## Usage
- 
-1. Create an account or sign in.
-2. Under **Codebase Analysis**, paste a repository URL and select **Start Repo Analysis**.
-3. Explore the **Files**, **Onboarding Doc**, **Chat** and **Graph** tabs.
-4. To fix a bug, choose **Solve an Issue** and review each step.
- 
-## Author
- 
-**Harry Singh**, B.Tech Electrical Engineering, IIT Jodhpur<br>
-[GitHub @harry37725](https://github.com/harry37725)
- 
+
+Visit the repository:
+
+**https://github.com/harry37725/CodeMap**
+
+Refer to the repository documentation for setup,
+configuration, and development instructions.
+
+---
+
+## Contributing
+
+Contributions, bug reports, and feature suggestions
+are welcome.
+
+- Explore existing GitHub issues.
+- Report bugs.
+- Suggest improvements.
+- Submit pull requests.
+
+[GitHub Issues](https://github.com/harry37725/CodeMap/issues)
+
+---
+
+## License
+
+See the [LICENSE](LICENSE) file for licensing information.
+
+---
+
+<div align="center">
+
+### CodeMap
+
+**See the structure. Understand the connections.
+Move from issue to solution.**
+
+</div>

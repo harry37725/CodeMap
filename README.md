@@ -284,10 +284,6 @@ are welcome.
 
 ---
 
-## License
-
-See the [LICENSE](LICENSE) file for licensing information.
-
 ---
 
 <div align="center">

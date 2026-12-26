@@ -24,13 +24,20 @@ export interface FileRow {
 
 const functionBase = `${supabaseUrl}/functions/v1`;
 
+const functionHeaders = async () => {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw new Error(error.message);
+  if (!data.session) throw new Error("Please sign in to continue.");
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${data.session.access_token}`,
+  };
+};
+
 export async function analyzeRepo(githubUrl: string): Promise<{ repo_id: string; file_count: number; status: string }> {
   const res = await fetch(`${functionBase}/analyze-repo`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ github_url: githubUrl }),
   });
   const data = await res.json();
@@ -41,10 +48,7 @@ export async function analyzeRepo(githubUrl: string): Promise<{ repo_id: string;
 export async function buildGraph(repoId: string): Promise<{ repo_id: string; files_ranked: number; status: string }> {
   const res = await fetch(`${functionBase}/build-graph`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ repo_id: repoId }),
   });
   const data = await res.json();
@@ -71,10 +75,11 @@ export async function fetchRepo(repoId: string): Promise<Repo | null> {
   return data as Repo | null;
 }
 
-export async function fetchHistory(): Promise<Repo[]> {
+export async function fetchHistory(userId: string): Promise<Repo[]> {
   const { data, error } = await supabase
     .from("repos")
     .select("id, github_url, status, created_at")
+    .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(20);
   if (error) throw new Error(error.message);
@@ -84,10 +89,7 @@ export async function fetchHistory(): Promise<Repo[]> {
 export async function chunkFiles(repoId: string): Promise<{ repo_id: string; chunks_created: number }> {
   const res = await fetch(`${functionBase}/chunk-files`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ repo_id: repoId }),
   });
   const data = await res.json();
@@ -98,10 +100,7 @@ export async function chunkFiles(repoId: string): Promise<{ repo_id: string; chu
 export async function embedChunks(repoId: string): Promise<{ repo_id: string; embedded: number }> {
   const res = await fetch(`${functionBase}/embed-chunks`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ repo_id: repoId }),
   });
   const data = await res.json();
@@ -125,10 +124,7 @@ export interface ChatResponse {
 export async function askChat(repoId: string, question: string): Promise<ChatResponse> {
   const res = await fetch(`${functionBase}/chat`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ repoId, question }),
   });
   const data = await res.json();
@@ -139,10 +135,7 @@ export async function askChat(repoId: string, question: string): Promise<ChatRes
 export async function generateOnboarding(repoId: string): Promise<{ repo_id: string; generated: boolean }> {
   const res = await fetch(`${functionBase}/generate-onboarding`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${supabaseAnonKey}`,
-    },
+    headers: await functionHeaders(),
     body: JSON.stringify({ repo_id: repoId }),
   });
   const data = await res.json();
@@ -208,11 +201,6 @@ export interface GitHubUser {
   name: string;
 }
 
-const functionHeaders = () => ({
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${supabaseAnonKey}`,
-});
-
 export async function createSolverSession(
   repoId: string,
   githubUrl: string,
@@ -221,7 +209,7 @@ export async function createSolverSession(
 ): Promise<IssueSolverSession> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "create_session", repo_id: repoId, github_url: githubUrl, issue_number: issueNumber, issue_text: issueText }),
   });
   const data = await res.json();
@@ -232,7 +220,7 @@ export async function createSolverSession(
 export async function locateIssue(sessionId: string): Promise<IssueSolverSession["analysis"]> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "locate", session_id: sessionId }),
   });
   const data = await res.json();
@@ -243,7 +231,7 @@ export async function locateIssue(sessionId: string): Promise<IssueSolverSession
 export async function proposeFix(sessionId: string, feedback?: string): Promise<{ diff: string; reasoning: string }> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "propose_fix", session_id: sessionId, feedback }),
   });
   const data = await res.json();
@@ -254,7 +242,7 @@ export async function proposeFix(sessionId: string, feedback?: string): Promise<
 export async function approveFix(sessionId: string): Promise<void> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "approve_fix", session_id: sessionId }),
   });
   const data = await res.json();
@@ -264,7 +252,7 @@ export async function approveFix(sessionId: string): Promise<void> {
 export async function getSolverSession(sessionId: string): Promise<IssueSolverSession | null> {
   const res = await fetch(`${functionBase}/solve-issue`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "get_session", session_id: sessionId }),
   });
   const data = await res.json();
@@ -275,7 +263,7 @@ export async function getSolverSession(sessionId: string): Promise<IssueSolverSe
 export async function getGitHubUser(githubToken: string): Promise<GitHubUser> {
   const res = await fetch(`${functionBase}/github-action`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "get_user", github_token: githubToken }),
   });
   const data = await res.json();
@@ -291,7 +279,7 @@ export async function applyToFork(githubToken: string, sessionId: string): Promi
 }> {
   const res = await fetch(`${functionBase}/github-action`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "apply_to_fork", session_id: sessionId, github_token: githubToken }),
   });
   const data = await res.json();
@@ -302,7 +290,7 @@ export async function applyToFork(githubToken: string, sessionId: string): Promi
 export async function openPR(githubToken: string, sessionId: string): Promise<{ pr_url: string; pr_number: number }> {
   const res = await fetch(`${functionBase}/github-action`, {
     method: "POST",
-    headers: functionHeaders(),
+    headers: await functionHeaders(),
     body: JSON.stringify({ action: "open_pr", session_id: sessionId, github_token: githubToken }),
   });
   const data = await res.json();

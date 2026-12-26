@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { getAuthenticatedClient } from "../_shared/authenticated-client.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -303,6 +303,10 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action: string | undefined = body.action;
 
+    const auth = await getAuthenticatedClient(req);
+    if (auth instanceof Response) return auth;
+    const { client: supabase, user } = auth;
+
     const githubToken: string | undefined = body.github_token;
     if (!githubToken) {
       return new Response(JSON.stringify({ error: "github_token is required for GitHub operations" }), {
@@ -310,11 +314,6 @@ Deno.serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
 
     // ─── Action: get_user ─────────────────────────────────────────────────
     if (action === "get_user") {
@@ -346,6 +345,7 @@ Deno.serve(async (req: Request) => {
         .from("issue_solver_sessions")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (sessionErr || !session) {
@@ -623,7 +623,8 @@ Deno.serve(async (req: Request) => {
           stage: "pr",
           updated_at: new Date().toISOString(),
         })
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({
         branch_name: branchName,
@@ -649,6 +650,7 @@ Deno.serve(async (req: Request) => {
         .from("issue_solver_sessions")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (sessionErr || !session) {
@@ -774,7 +776,8 @@ Deno.serve(async (req: Request) => {
               stage: "done",
               updated_at: new Date().toISOString(),
             })
-            .eq("id", sessionId);
+            .eq("id", sessionId)
+            .eq("user_id", user.id);
 
           return new Response(JSON.stringify({ pr_url: prData.html_url, pr_number: prData.number }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -797,7 +800,8 @@ Deno.serve(async (req: Request) => {
           stage: "done",
           updated_at: new Date().toISOString(),
         })
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({ pr_url: prData.html_url, pr_number: prData.number }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
